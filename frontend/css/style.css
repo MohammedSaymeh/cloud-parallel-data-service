@@ -81,3 +81,11 @@ th, td {
 th {
     background-color: #f8f9fa;
 }
+
+#uploadMsg.success {
+    color: #1e7e34;
+}
+
+#uploadMsg.error {
+    color: #c0392b;
+}
