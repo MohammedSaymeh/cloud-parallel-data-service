@@ -1,17 +1,18 @@
 @echo off
 cd /d "%~dp0"
-echo Installing dependencies...
-py -m pip install -r backend/requirements.txt
+set "SPARK_HOME=%~dp0.venv\Lib\site-packages\pyspark"
+set "PYSPARK_PYTHON=%~dp0.venv\Scripts\python.exe"
+set "PYSPARK_DRIVER_PYTHON=%PYSPARK_PYTHON%"
+set "PATH=%~dp0.venv\Scripts;%JAVA_HOME%\bin;%PATH%"
 
-set PATH=%PATH%;%LOCALAPPDATA%\Programs\Python\Python312\Scripts
 
 echo Starting Backend Server...
 cd backend
-start "Backend Server" py -m uvicorn main:app --reload
+start "Backend Server" "%PYSPARK_PYTHON%" -m uvicorn main:app --host 127.0.0.1 --port 8000
 cd ..
 
 echo Opening Frontend...
-start chrome "%~dp0frontend\index.html"
+start "" "%~dp0frontend\index.html"
 
 echo Project is running!
 pause
