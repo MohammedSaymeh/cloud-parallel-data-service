@@ -1,0 +1,5 @@
+[
+  {"id": 1, "name": "Ali", "age": 25, "salary": 1500},
+  {"id": 2, "name": "Sara", "age": 30, "salary": 2200},
+  {"id": 3, "name": "Omar", "age": 28, "salary": 1900}
+]
