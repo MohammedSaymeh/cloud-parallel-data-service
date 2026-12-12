@@ -1,3 +1,4 @@
+import os
 import tempfile
 import unittest
 
@@ -5,6 +6,8 @@ from fastapi.testclient import TestClient
 
 from main import app
 from services import storage
+
+PARQUET_FILE = os.path.join(os.path.dirname(__file__), "test_data", "people.parquet")
 
 
 class UploadTests(unittest.TestCase):
@@ -24,7 +27,8 @@ class UploadTests(unittest.TestCase):
     def test_valid_files(self):
         self.assertEqual(self.upload("people.csv", b"name,age\nali,20\n").status_code, 200)
         self.assertEqual(self.upload("people.JSON", b'{"age": 20}\n').status_code, 200)
-        self.assertEqual(self.upload("data.parquet", b"PAR1xxxxPAR1").status_code, 200)
+        with open(PARQUET_FILE, "rb") as f:
+            self.assertEqual(self.upload("people.parquet", f.read()).status_code, 200)
 
     def test_invalid_files(self):
         self.assertEqual(self.upload("notes.txt", b"hello").status_code, 400)
@@ -33,6 +37,12 @@ class UploadTests(unittest.TestCase):
         self.assertEqual(self.upload("fake.json", b"name,age").status_code, 400)
         self.assertEqual(self.upload("image.csv", b"\x89PNG\x00\x00").status_code, 400)
         self.assertEqual(self.client.get("/files/").json(), [])
+
+    def test_json_content(self):
+        self.assertEqual(self.upload("lines.json", b'{"a": 1}\n{"a": 2}\n').status_code, 200)
+        self.assertEqual(self.upload("array.json", b'[\n  {"a": 1},\n  {"a": 2}\n]').status_code, 200)
+        for bad in (b'{"a": 1', b'{"a": 1}\nhello\n', b"[1, 2]", b"[]", b"   \n"):
+            self.assertEqual(self.upload("bad.json", bad).status_code, 400, bad)
 
     def test_list_hides_job_files(self):
         self.upload("people.csv", b"name\nali\n")

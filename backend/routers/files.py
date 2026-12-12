@@ -1,5 +1,6 @@
 from fastapi import APIRouter, UploadFile, File, HTTPException
 import codecs
+import json
 import os
 import shutil
 import uuid
@@ -7,6 +8,28 @@ import uuid
 from services import storage
 
 router = APIRouter(prefix="/files", tags=["Files"])
+
+
+def is_valid_json(path: str) -> bool:
+    # JSON Lines (one object per line) is what spark reads by default,
+    # check it first so we don't load a big file at once
+    try:
+        with open(path, "r", encoding="utf-8-sig") as f:
+            lines = (line for line in f if line.strip())
+            if all(isinstance(json.loads(line), dict) for line in lines):
+                return True
+    except (ValueError, RecursionError):
+        pass
+
+    # otherwise the whole file has to be one object or a list of objects
+    try:
+        with open(path, "r", encoding="utf-8-sig") as f:
+            data = json.load(f)
+    except (ValueError, RecursionError):
+        return False
+    if isinstance(data, dict):
+        return True
+    return isinstance(data, list) and len(data) > 0 and all(isinstance(x, dict) for x in data)
 
 
 def check_content(path: str, ext: str):
@@ -34,8 +57,10 @@ def check_content(path: str, ext: str):
     except UnicodeDecodeError:
         return "The file must be UTF-8 encoded"
 
-    if ext == ".json" and not text.lstrip().startswith(("{", "[")):
-        return "This is not a valid JSON file"
+    if ext == ".json":
+        # a file of blank lines has no records
+        if not text.strip() or not is_valid_json(path):
+            return "This is not a valid JSON file"
     return None
 
 
