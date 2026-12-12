@@ -1,0 +1,225 @@
+{
+  "rows_before": 5,
+  "rows_after": 4,
+  "duplicates_removed": 1,
+  "missing_handled": 2,
+  "stats_before": {
+    "rows": 5,
+    "num_columns": 4,
+    "columns": [
+      {
+        "name": "id",
+        "type": "int",
+        "missing": 0,
+        "distinct": 4,
+        "min": 1.0,
+        "max": 4.0,
+        "mean": 2.2,
+        "stddev": 1.3038
+      },
+      {
+        "name": "name",
+        "type": "string",
+        "missing": 0,
+        "distinct": 4
+      },
+      {
+        "name": "age",
+        "type": "int",
+        "missing": 1,
+        "distinct": 4,
+        "min": 25.0,
+        "max": 35.0,
+        "mean": 28.25,
+        "stddev": 4.717
+      },
+      {
+        "name": "salary",
+        "type": "int",
+        "missing": 1,
+        "distinct": 4,
+        "min": 1500.0,
+        "max": 3000.0,
+        "mean": 2050.0,
+        "stddev": 714.1428
+      }
+    ],
+    "sample": [
+      {
+        "id": 1,
+        "name": "Ali",
+        "age": 25,
+        "salary": 1500
+      },
+      {
+        "id": 1,
+        "name": "Ali",
+        "age": 25,
+        "salary": 1500
+      },
+      {
+        "id": 2,
+        "name": "Sara",
+        "age": null,
+        "salary": 2200
+      },
+      {
+        "id": 3,
+        "name": "Omar",
+        "age": 28,
+        "salary": null
+      },
+      {
+        "id": 4,
+        "name": "Mona",
+        "age": 35,
+        "salary": 3000
+      }
+    ],
+    "column_types": {
+      "id": "int",
+      "name": "string",
+      "age": "int",
+      "salary": "int"
+    },
+    "null_counts": {
+      "id": 0,
+      "name": 0,
+      "age": 1,
+      "salary": 1
+    },
+    "distinct_counts": {
+      "id": 4,
+      "name": 4,
+      "age": 4,
+      "salary": 4
+    },
+    "statistics": {
+      "id": {
+        "min": 1.0,
+        "max": 4.0,
+        "mean": 2.2,
+        "stddev": 1.3038
+      },
+      "age": {
+        "min": 25.0,
+        "max": 35.0,
+        "mean": 28.25,
+        "stddev": 4.717
+      },
+      "salary": {
+        "min": 1500.0,
+        "max": 3000.0,
+        "mean": 2050.0,
+        "stddev": 714.1428
+      }
+    }
+  },
+  "stats_after": {
+    "rows": 4,
+    "num_columns": 4,
+    "columns": [
+      {
+        "name": "id",
+        "type": "int",
+        "missing": 0,
+        "distinct": 4,
+        "min": 1.0,
+        "max": 4.0,
+        "mean": 2.5,
+        "stddev": 1.291
+      },
+      {
+        "name": "name",
+        "type": "string",
+        "missing": 0,
+        "distinct": 4
+      },
+      {
+        "name": "age",
+        "type": "int",
+        "missing": 0,
+        "distinct": 4,
+        "min": 25.0,
+        "max": 35.0,
+        "mean": 29.25,
+        "stddev": 4.1932
+      },
+      {
+        "name": "salary",
+        "type": "int",
+        "missing": 0,
+        "distinct": 4,
+        "min": 1500.0,
+        "max": 3000.0,
+        "mean": 2233.25,
+        "stddev": 612.8259
+      }
+    ],
+    "sample": [
+      {
+        "id": 4,
+        "name": "Mona",
+        "age": 35,
+        "salary": 3000
+      },
+      {
+        "id": 1,
+        "name": "Ali",
+        "age": 25,
+        "salary": 1500
+      },
+      {
+        "id": 2,
+        "name": "Sara",
+        "age": 29,
+        "salary": 2200
+      },
+      {
+        "id": 3,
+        "name": "Omar",
+        "age": 28,
+        "salary": 2233
+      }
+    ],
+    "column_types": {
+      "id": "int",
+      "name": "string",
+      "age": "int",
+      "salary": "int"
+    },
+    "null_counts": {
+      "id": 0,
+      "name": 0,
+      "age": 0,
+      "salary": 0
+    },
+    "distinct_counts": {
+      "id": 4,
+      "name": 4,
+      "age": 4,
+      "salary": 4
+    },
+    "statistics": {
+      "id": {
+        "min": 1.0,
+        "max": 4.0,
+        "mean": 2.5,
+        "stddev": 1.291
+      },
+      "age": {
+        "min": 25.0,
+        "max": 35.0,
+        "mean": 29.25,
+        "stddev": 4.1932
+      },
+      "salary": {
+        "min": 1500.0,
+        "max": 3000.0,
+        "mean": 2233.25,
+        "stddev": 612.8259
+      }
+    }
+  },
+  "output_file": "cleaned_sample.csv"
+}
