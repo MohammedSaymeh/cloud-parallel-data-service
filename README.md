@@ -11,23 +11,14 @@ A cloud-based data processing service using Apache Spark, FastAPI, and a web int
 ## 2. Tested Local Environment
 
 | Component | Version |
-
 |---|---|
-
 | Python | 3.15.0 |
-
 | Java JDK | 21 LTS |
-
 | Apache Spark | 4.3.0 |
-
 | FastAPI | 0.166.0 |
-
 | Uvicorn | 0.56.0 |
-
 | NumPy | 2.5.5 |
-
 | Pandas | 3.1.2 |
-
 | PyArrow | 26.0.1 |
 
 ## 3. Installation
@@ -43,6 +34,30 @@ A cloud-based data processing service using Apache Spark, FastAPI, and a web int
 5. Configure the `JAVA_HOME` environment variable.
 
 6. Ensure the project path does not contain spaces. On Windows, a virtual drive using `subst` can be used as a workaround.
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r backend/requirements-lock.txt
+.\.venv\Scripts\python.exe -m pip check
+```
+
+Configure JAVA_HOME using your actual JDK installation path:
+
+```powershell
+$env:JAVA_HOME = "C:\path\to\jdk-21"
+```
+
+If the project path contains spaces, use a virtual drive:
+
+```powershell
+subst S: "$PWD"
+Set-Location S:\
+```
+
+Start the project:
+
+```powershell
+.\run_project.bat
+```
 
 ## 4. Running the Project
 
