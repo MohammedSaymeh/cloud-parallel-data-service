@@ -8,6 +8,7 @@ import sys
 JOB_SCRIPTS = {
     "stats": "jobs/stats_job.py",
     "ml": "jobs/ml_job.py",
+    "clean": "jobs/clean_job.py",
 }
 
 class SparkManager:
@@ -51,7 +52,7 @@ class SparkManager:
             "--output", output_path,
         ]
 
-        if job_type == "ml":
+        if job_type in ("ml", "clean"):
             # Write params to a file to avoid issues with quoting JSON on Windows
             params_path = os.path.join(storage_dir, f"{job_id}_params.json")
             params_json = json.dumps(params)
