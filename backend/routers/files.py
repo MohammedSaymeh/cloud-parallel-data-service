@@ -5,6 +5,8 @@ import os
 import shutil
 import uuid
 
+import pyarrow.parquet as pq
+
 from services import storage
 
 router = APIRouter(prefix="/files", tags=["Files"])
@@ -32,6 +34,18 @@ def is_valid_json(path: str) -> bool:
     return isinstance(data, list) and len(data) > 0 and all(isinstance(x, dict) for x in data)
 
 
+def is_valid_parquet(path: str) -> bool:
+    """Reads the schema and all the rows, the PAR1 marks alone prove nothing."""
+    try:
+        with pq.ParquetFile(path) as parquet:
+            for _ in parquet.iter_batches():
+                pass
+            return len(parquet.schema_arrow.names) > 0
+    except Exception:
+        # pyarrow raises different errors for different kinds of damage
+        return False
+
+
 def check_content(path: str, ext: str):
     """Returns an error message, or None if the file looks fine."""
     size = os.path.getsize(path)
@@ -42,10 +56,7 @@ def check_content(path: str, ext: str):
         start = f.read(64 * 1024)
         if ext == ".parquet":
             # parquet files begin and end with PAR1
-            if size < 12 or not start.startswith(b"PAR1"):
-                return "This is not a valid Parquet file"
-            f.seek(-4, os.SEEK_END)
-            if f.read() != b"PAR1":
+            if not is_valid_parquet(path):
                 return "This is not a valid Parquet file"
             return None
 
