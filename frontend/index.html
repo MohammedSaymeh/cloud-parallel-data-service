@@ -19,14 +19,33 @@
             <p id="uploadMsg"></p>
         </div>
 
+        <!-- Inspect and Prepare -->
+        <div class="card">
+            <h2>2. Inspect &amp; Prepare</h2>
+            <label>Select Dataset:</label>
+            <select id="fileSelect" onchange="clearInspect()"></select>
+            <button class="btn" id="inspectBtn" onclick="inspectFile()">Inspect</button>
+
+            <p id="prepareMsg"></p>
+            <div id="inspectArea"></div>
+
+            <h3>Cleaning</h3>
+            <label><input type="checkbox" id="dropDuplicates" checked> Remove duplicate rows</label>
+            <br><br>
+            <label>Missing values:</label>
+            <select id="missingStrategy">
+                <option value="drop">Drop the rows</option>
+                <option value="fill_mean">Fill with the mean (text: "unknown")</option>
+                <option value="fill_zero">Fill with zero (text: empty)</option>
+                <option value="none">Leave as is</option>
+            </select>
+            <button class="btn" id="cleanBtn" onclick="cleanFile()">Clean</button>
+            <div id="cleanArea"></div>
+        </div>
+
         <!-- Job Configuration -->
         <div class="card">
-            <h2>2. Configure Job</h2>
-            <label>Select Dataset:</label>
-            <select id="fileSelect"></select>
-            
-            <br><br>
-            
+            <h2>3. Configure Job</h2>
             <label>Job Type:</label>
             <select id="jobType" onchange="document.getElementById('ml-options').style.display = this.value === 'ml' ? 'block' : 'none'">
                 <option value="stats">Descriptive Statistics</option>
@@ -52,7 +71,7 @@
 
         <!-- Status & Results -->
         <div class="card">
-            <h2>3. Status & Results</h2>
+            <h2>4. Status & Results</h2>
             <div id="status-log">Ready...</div>
             <div id="resultsArea" style="margin-top: 20px;"></div>
         </div>
@@ -60,5 +79,6 @@
     </div>
 
     <script src="js/app.js"></script>
+    <script src="js/prepare.js"></script>
 </body>
 </html>
