@@ -34,3 +34,19 @@
   - `fare_amount` (double): Base fare
   - `tip_amount` (double): Tip amount
   - `total_amount` (double): Total trip cost
+
+## 3. Runtime Requirements
+
+To run the Spark data processing jobs and format tests locally:
+
+- **Python:** Python 3.10 or higher with an active virtual environment (`venv`).
+- **Java (JDK):** JDK 17 installed with `JAVA_HOME` set and `%JAVA_HOME%\bin` added to `PATH`.
+- **Dependencies:** Install project requirements (`pyspark`, `fastapi`, etc.) via `pip install -r requirements.txt`.
+- **Windows Hadoop Setup (`HADOOP_HOME`):**
+  - Place `winutils.exe` and `hadoop.dll` inside a `bin` subdirectory of your Hadoop folder (e.g., `C:\hadoop\bin` or any custom directory).
+  - Set the `HADOOP_HOME` environment variable to your Hadoop root directory and add `%HADOOP_HOME%\bin` to `PATH`.
+  - `backend/jobs/utils.py` dynamically reads `HADOOP_HOME` from the system environment without requiring hardcoded paths.
+- **Verification Test:**
+  ```bash
+  python tests/test_formats.py
+  ```
