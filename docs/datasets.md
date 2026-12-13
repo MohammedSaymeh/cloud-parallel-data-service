@@ -46,7 +46,9 @@ To run the Spark data processing jobs and format tests locally:
   - Place `winutils.exe` and `hadoop.dll` inside a `bin` subdirectory of your Hadoop folder (e.g., `C:\hadoop\bin` or any custom directory).
   - Set the `HADOOP_HOME` environment variable to your Hadoop root directory and add `%HADOOP_HOME%\bin` to `PATH`.
   - `backend/jobs/utils.py` dynamically reads `HADOOP_HOME` from the system environment without requiring hardcoded paths.
-- **Verification Test:**
+  - **Local Windows Fallback (`HADOOP_HOME` unset):** Reading datasets (`stats_job.py`) works on Windows without `winutils.exe`, while native Spark file writes (`clean_job.py`) rely on Hadoop binaries. If `HADOOP_HOME` is unset on Windows, `write_data` in `backend/jobs/utils.py` automatically falls back to direct local CSV/JSON file output for single-file results, whereas Parquet writes still require `HADOOP_HOME` with `winutils.exe` and `hadoop.dll`.
+- **Verification Tests:**
   ```bash
   python tests/test_formats.py
+  python tests/test_cleaning.py
   ```
