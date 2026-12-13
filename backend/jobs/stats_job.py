@@ -25,7 +25,7 @@ def compute_dataset_stats(df):
     col_types = {name: str(dtype) for name, dtype in df.dtypes}
     dtype_map = {name: str(dtype).lower() for name, dtype in df.dtypes}
 
-    numeric_prefixes = ("int", "bigint", "double", "float", "decimal", "long", "smallint")
+    numeric_prefixes = ("int", "bigint", "double", "float", "decimal", "long", "smallint", "tinyint", "byte")
     numeric_cols = [c for c, t in df.dtypes if t.lower().startswith(numeric_prefixes)]
 
     null_counts = {}
@@ -75,8 +75,9 @@ def compute_dataset_stats(df):
 
     return {
         "rows": row_count,
+        "columns": col_count,
         "num_columns": col_count,
-        "columns": columns_detail,
+        "column_details": columns_detail,
         "sample": sample_rows,
         "column_types": col_types,
         "null_counts": null_counts,

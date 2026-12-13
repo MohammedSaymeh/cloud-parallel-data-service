@@ -5,8 +5,9 @@
   "missing_handled": 2,
   "stats_before": {
     "rows": 5,
+    "columns": 4,
     "num_columns": 4,
-    "columns": [
+    "column_details": [
       {
         "name": "id",
         "type": "int",
@@ -117,8 +118,9 @@
   },
   "stats_after": {
     "rows": 4,
+    "columns": 4,
     "num_columns": 4,
-    "columns": [
+    "column_details": [
       {
         "name": "id",
         "type": "int",
@@ -137,22 +139,22 @@
       },
       {
         "name": "age",
-        "type": "int",
+        "type": "double",
         "missing": 0,
         "distinct": 4,
         "min": 25.0,
         "max": 35.0,
-        "mean": 29.25,
-        "stddev": 4.1932
+        "mean": 29.3333,
+        "stddev": 4.1899
       },
       {
         "name": "salary",
-        "type": "int",
+        "type": "double",
         "missing": 0,
         "distinct": 4,
         "min": 1500.0,
         "max": 3000.0,
-        "mean": 2233.25,
+        "mean": 2233.3333,
         "stddev": 612.8259
       }
     ],
@@ -160,33 +162,33 @@
       {
         "id": 4,
         "name": "Mona",
-        "age": 35,
-        "salary": 3000
+        "age": 35.0,
+        "salary": 3000.0
       },
       {
         "id": 1,
         "name": "Ali",
-        "age": 25,
-        "salary": 1500
+        "age": 25.0,
+        "salary": 1500.0
       },
       {
         "id": 2,
         "name": "Sara",
-        "age": 29,
-        "salary": 2200
+        "age": 29.333333,
+        "salary": 2200.0
       },
       {
         "id": 3,
         "name": "Omar",
-        "age": 28,
-        "salary": 2233
+        "age": 28.0,
+        "salary": 2233.333333
       }
     ],
     "column_types": {
       "id": "int",
       "name": "string",
-      "age": "int",
-      "salary": "int"
+      "age": "double",
+      "salary": "double"
     },
     "null_counts": {
       "id": 0,
@@ -210,13 +212,13 @@
       "age": {
         "min": 25.0,
         "max": 35.0,
-        "mean": 29.25,
-        "stddev": 4.1932
+        "mean": 29.3333,
+        "stddev": 4.1899
       },
       "salary": {
         "min": 1500.0,
         "max": 3000.0,
-        "mean": 2233.25,
+        "mean": 2233.3333,
         "stddev": 612.8259
       }
     }
