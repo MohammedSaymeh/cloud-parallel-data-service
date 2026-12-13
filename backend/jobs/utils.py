@@ -1,6 +1,7 @@
 import sys
 import os
 import json
+import csv
 import shutil
 import uuid
 
@@ -63,25 +64,53 @@ def read_data(spark, file_path):
         raise ValueError(f"Unsupported file format: {file_path}")
 
 
+def _write_windows_fallback(df, output_path):
+    lower_path = output_path.lower()
+    if lower_path.endswith('.csv'):
+        rows = df.collect()
+        cols = df.columns
+        with open(output_path, 'w', newline='', encoding='utf-8') as f:
+            writer = csv.writer(f)
+            writer.writerow(cols)
+            for row in rows:
+                writer.writerow(["" if row[c] is None else row[c] for c in cols])
+    elif lower_path.endswith('.json'):
+        rows = df.collect()
+        with open(output_path, 'w', encoding='utf-8') as f:
+            for row in rows:
+                record = {}
+                for k, v in row.asDict().items():
+                    record[k] = v.isoformat() if hasattr(v, 'isoformat') else v
+                f.write(json.dumps(record, ensure_ascii=False) + '\n')
+    else:
+        raise RuntimeError(
+            "Writing Parquet on Windows requires HADOOP_HOME with winutils.exe and hadoop.dll in bin/ (see docs/datasets.md)."
+        )
+
+
 def write_data(df, output_path):
     parent_dir = os.path.dirname(os.path.abspath(output_path))
     os.makedirs(parent_dir, exist_ok=True)
     temp_dir = os.path.join(parent_dir, f"_tmp_{uuid.uuid4().hex}")
     lower_path = output_path.lower()
 
+    if lower_path.endswith('.csv'):
+        ext = ".csv"
+    elif lower_path.endswith('.json'):
+        ext = ".json"
+    elif lower_path.endswith('.parquet'):
+        ext = ".parquet"
+    else:
+        raise ValueError(f"Unsupported output format: {output_path}")
+
     try:
         single_df = df.coalesce(1)
-        if lower_path.endswith('.csv'):
+        if ext == ".csv":
             single_df.write.mode("overwrite").option("header", True).csv(temp_dir)
-            ext = ".csv"
-        elif lower_path.endswith('.json'):
+        elif ext == ".json":
             single_df.write.mode("overwrite").json(temp_dir)
-            ext = ".json"
-        elif lower_path.endswith('.parquet'):
+        elif ext == ".parquet":
             single_df.write.mode("overwrite").parquet(temp_dir)
-            ext = ".parquet"
-        else:
-            raise ValueError(f"Unsupported output format: {output_path}")
 
         part_file = None
         for fname in os.listdir(temp_dir):
@@ -99,6 +128,13 @@ def write_data(df, output_path):
                 os.remove(output_path)
 
         shutil.move(part_file, output_path)
+    except Exception as spark_err:
+        err_text = str(spark_err).lower()
+        windows_hadoop_markers = ("winutils", "nativeio", "hadoop_home", "hadoop.home.dir", "unsatisfiedlinkerror")
+        if os.name == 'nt' and (not _HADOOP_HOME or any(m in err_text for m in windows_hadoop_markers)):
+            _write_windows_fallback(df, output_path)
+        else:
+            raise
     finally:
         if os.path.exists(temp_dir):
             shutil.rmtree(temp_dir, ignore_errors=True)
