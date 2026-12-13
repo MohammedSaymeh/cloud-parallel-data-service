@@ -38,6 +38,16 @@ class UploadTests(unittest.TestCase):
         self.assertEqual(self.upload("image.csv", b"\x89PNG\x00\x00").status_code, 400)
         self.assertEqual(self.client.get("/files/").json(), [])
 
+    def test_broken_parquet(self):
+        with open(PARQUET_FILE, "rb") as f:
+            good = f.read()
+        for bad in (
+            b"PAR1" + b"not really parquet" + b"PAR1",
+            good[:4] + b"\x00" * 40 + good[44:],  # footer is fine, data is damaged
+        ):
+            self.assertEqual(self.upload("bad.parquet", bad).status_code, 400)
+        self.assertEqual(self.client.get("/files/").json(), [])
+
     def test_json_content(self):
         self.assertEqual(self.upload("lines.json", b'{"a": 1}\n{"a": 2}\n').status_code, 200)
         self.assertEqual(self.upload("array.json", b'[\n  {"a": 1},\n  {"a": 2}\n]').status_code, 200)
