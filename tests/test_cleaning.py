@@ -4,7 +4,7 @@ import sys
 sys.path.append(os.getcwd())
 sys.path.append(os.path.join(os.getcwd(), "backend", "jobs"))
 
-from backend.jobs.utils import get_spark_session, read_data, write_data, save_results
+from backend.jobs.utils import get_spark_session, read_data, write_data, save_results, _write_windows_fallback
 from backend.jobs.stats_job import compute_dataset_stats
 from backend.jobs.clean_job import clean_dataset, validate_output_path
 
@@ -114,6 +114,22 @@ except ValueError:
 
 validated_overwrite = validate_output_path(dirty_csv, "cleaned_sample.csv", overwrite=True)
 assert os.path.realpath(validated_overwrite) == os.path.realpath(cleaned_output)
+
+fallback_csv = "tests/fallback_sample.csv"
+if os.path.exists(fallback_csv):
+    os.remove(fallback_csv)
+_write_windows_fallback(cleaned_df, fallback_csv)
+assert os.path.isfile(fallback_csv)
+assert read_data(spark, fallback_csv).count() == 4
+os.remove(fallback_csv)
+
+fallback_json = "tests/fallback_sample.json"
+if os.path.exists(fallback_json):
+    os.remove(fallback_json)
+_write_windows_fallback(cleaned_df, fallback_json)
+assert os.path.isfile(fallback_json)
+assert read_data(spark, fallback_json).count() == 4
+os.remove(fallback_json)
 
 summary["output_file"] = os.path.basename(cleaned_output)
 save_results(summary, "tests/cleaning_summary.json")
