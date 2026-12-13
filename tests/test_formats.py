@@ -2,42 +2,47 @@ import os
 import sys
 
 sys.path.append(os.getcwd())
+sys.path.append(os.path.join(os.getcwd(), "backend", "jobs"))
 
 from backend.jobs.utils import get_spark_session, read_data
 
-spark = get_spark_session("TestFormats")
+spark = get_spark_session("TestFormatsAssertions")
 
-csv_file = "tests/sample.csv"
-with open(csv_file, "w", encoding="utf-8") as f:
-    f.write("id,name,age,salary\n")
-    f.write("1,Ali,25,1500\n")
-    f.write("2,Sara,30,2200\n")
-    f.write("3,Omar,28,1900\n")
+expected_columns = {"id", "name", "age", "salary"}
+expected_rows = [
+    (1, "Ali", 25, 1500),
+    (2, "Sara", 30, 2200),
+    (3, "Omar", 28, 1800),
+]
 
-json_file = "tests/sample.json"
-with open(json_file, "w", encoding="utf-8") as f:
-    f.write('[\n')
-    f.write('  {"id": 1, "name": "Ali", "age": 25, "salary": 1500},\n')
-    f.write('  {"id": 2, "name": "Sara", "age": 30, "salary": 2200},\n')
-    f.write('  {"id": 3, "name": "Omar", "age": 28, "salary": 1900}\n')
-    f.write(']')
+csv_df = read_data(spark, "tests/sample.csv")
+assert csv_df.count() == 3, f"Expected 3 CSV rows, got {csv_df.count()}"
+assert set(csv_df.columns) == expected_columns, f"Unexpected CSV columns: {csv_df.columns}"
+csv_dtypes = dict(csv_df.dtypes)
+assert csv_dtypes["id"] in ("int", "bigint", "long")
+assert csv_dtypes["name"] == "string"
+assert csv_dtypes["age"] in ("int", "bigint", "long")
+assert csv_dtypes["salary"] in ("int", "bigint", "long")
+csv_actual = sorted([(r["id"], r["name"], r["age"], r["salary"]) for r in csv_df.collect()])
+assert csv_actual == expected_rows, f"CSV values mismatch: {csv_actual}"
 
-df_csv = read_data(spark, csv_file)
-print("--- CSV Data ---")
-df_csv.printSchema()
-df_csv.show()
+json_df = read_data(spark, "tests/sample.json")
+assert "_corrupt_record" not in json_df.columns, "Multi-line JSON produced _corrupt_record"
+assert json_df.count() == 3, f"Expected 3 JSON rows, got {json_df.count()}"
+assert set(json_df.columns) == expected_columns, f"Unexpected JSON columns: {json_df.columns}"
+json_dtypes = dict(json_df.dtypes)
+assert json_dtypes["id"] in ("int", "bigint", "long")
+assert json_dtypes["name"] == "string"
+json_actual = sorted([(r["id"], r["name"], r["age"], r["salary"]) for r in json_df.collect()])
+assert json_actual == expected_rows, f"JSON values mismatch: {json_actual}"
 
-df_json = read_data(spark, json_file)
-print("--- JSON Data ---")
-df_json.printSchema()
-df_json.show()
+parquet_path = "tests/sample.parquet"
+csv_df.write.mode("overwrite").parquet(parquet_path)
+parquet_df = read_data(spark, parquet_path)
+assert parquet_df.count() == 3, f"Expected 3 Parquet rows, got {parquet_df.count()}"
+assert parquet_df.schema == csv_df.schema, "Parquet schema does not match source schema"
+parquet_actual = sorted([(r["id"], r["name"], r["age"], r["salary"]) for r in parquet_df.collect()])
+assert parquet_actual == expected_rows, f"Parquet values mismatch: {parquet_actual}"
 
-parquet_file = "tests/sample.parquet"
-df_csv.write.mode("overwrite").parquet(parquet_file)
-
-df_parquet = read_data(spark, parquet_file)
-print("--- Parquet Data ---")
-df_parquet.printSchema()
-df_parquet.show()
-
+print("ALL FORMAT ASSERTIONS PASSED (CSV, JSON, PARQUET)")
 spark.stop()
