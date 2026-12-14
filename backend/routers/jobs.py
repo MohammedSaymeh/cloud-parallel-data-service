@@ -4,6 +4,7 @@ from typing import Any, Dict, Literal, Optional
 import json
 import logging
 
+from services.job_params import check_params
 from services.spark_manager import SparkManager
 from services.storage import file_exists
 
@@ -116,6 +117,10 @@ def submit_job(request: JobRequest):
         fc = request.params.get("feature_cols")
         if isinstance(fc, str):
             request.params["feature_cols"] = [x.strip() for x in fc.split(",") if x.strip()]
+
+    error = check_params(request.job_type, request.params)
+    if error:
+        raise HTTPException(status_code=422, detail=error)
 
     try:
         job_id = SparkManager.submit_job(

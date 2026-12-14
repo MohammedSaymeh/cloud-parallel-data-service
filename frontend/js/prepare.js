@@ -10,6 +10,7 @@ function clearInspect() {
     showPrepareMsg('', false);
     document.getElementById('inspectArea').innerHTML = '';
     document.getElementById('cleanArea').innerHTML = '';
+    setColumns([]);
 }
 
 // textContent only, the values come from the user's file
@@ -85,7 +86,9 @@ async function inspectFile() {
 
     clearInspect();
     const stats = await postPrepare('/files/inspect', { filename });
-    if (stats) showStats(document.getElementById('inspectArea'), stats);
+    if (!stats) return;
+    showStats(document.getElementById('inspectArea'), stats);
+    setColumns(stats.column_details);
 }
 
 async function cleanFile() {
@@ -110,4 +113,5 @@ async function cleanFile() {
     // select the cleaned file so the next job uses it
     await loadFiles();
     document.getElementById('fileSelect').value = result.output_file;
+    setColumns(result.stats_after.column_details);
 }
