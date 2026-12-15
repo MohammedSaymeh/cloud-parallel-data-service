@@ -65,3 +65,72 @@ def get_job(job_id):
         ).fetchone()
 
         return dict(row) if row else None
+
+def update_job(job_id, status=None, error=None, exit_code=None,
+               output_path=None, log_path=None):
+
+    valid_statuses = {
+        "SUBMITTED", "RUNNING", "COMPLETED", "FAILED", "CANCELLED"
+    }
+
+    if status is not None and status not in valid_statuses:
+        raise ValueError(f"Invalid job status: {status}")
+
+    with closing(sqlite3.connect(DB_PATH)) as conn, conn:
+        conn.row_factory = sqlite3.Row
+
+        row = conn.execute(
+            "SELECT * FROM jobs WHERE job_id = ?",
+            (job_id,)
+        ).fetchone()
+
+        if row is None:
+            return False
+
+        updates = {}
+
+        if status is not None:
+            updates["status"] = status
+
+            if status == "RUNNING" and not row["started_at"]:
+                updates["started_at"] = utc_now()
+
+            if status in {"COMPLETED", "FAILED", "CANCELLED"}:
+                if not row["finished_at"]:
+                    finished = utc_now()
+                    updates["finished_at"] = finished
+
+                    started = row["started_at"] or updates.get("started_at")
+
+                    if started:
+                        start_time = datetime.fromisoformat(started)
+                        end_time = datetime.fromisoformat(finished)
+
+                        updates["duration_seconds"] = max(
+                            0.0, (end_time - start_time).total_seconds()
+                        )
+
+        optional_fields = {
+            "error": error,
+            "exit_code": exit_code,
+            "output_path": output_path,
+            "log_path": log_path,
+        }
+
+        for field, value in optional_fields.items():
+            if value is not None:
+                updates[field] = value
+
+        if not updates:
+            return True
+
+        assignments = ", ".join(
+            f"{field} = ?" for field in updates
+        )
+
+        conn.execute(
+            f"UPDATE jobs SET {assignments} WHERE job_id = ?",
+            (*updates.values(), job_id)
+        )
+
+        return True
