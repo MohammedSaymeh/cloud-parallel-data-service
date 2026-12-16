@@ -1,9 +1,14 @@
 const API_URL = "http://localhost:8000";
 
+function showUploadMsg(text, isError) {
+    const msg = document.getElementById('uploadMsg');
+    msg.textContent = text;
+    msg.className = isError ? 'error' : 'success';
+}
+
 async function uploadFile() {
-    const fileInput = document.getElementById('fileInput');
-    const file = fileInput.files[0];
-    if (!file) return alert("Please select a file!");
+    const file = document.getElementById('fileInput').files[0];
+    if (!file) return showUploadMsg("Please select a file first.", true);
 
     const formData = new FormData();
     formData.append("file", file);
@@ -14,12 +19,21 @@ async function uploadFile() {
             body: formData
         });
         const result = await response.json();
-        alert(result.message);
-        loadFiles();
+        if (!response.ok) return showUploadMsg(result.detail || "Upload failed.", true);
+
+        showUploadMsg(`${result.filename} uploaded.`, false);
+        await loadFiles();
+        document.getElementById('fileSelect').value = result.stored_filename;
     } catch (error) {
         console.error("Error uploading file:", error);
-        alert("Upload failed.");
+        showUploadMsg("Could not reach the server.", true);
     }
+}
+
+function formatSize(bytes) {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
 async function loadFiles() {
@@ -31,7 +45,7 @@ async function loadFiles() {
         files.forEach(f => {
             const option = document.createElement('option');
             option.value = f.filename;
-            option.textContent = `${f.filename} (${f.size} bytes)`;
+            option.textContent = `${f.original_name} (${formatSize(f.size)})`;
             select.appendChild(option);
         });
     } catch (error) {
