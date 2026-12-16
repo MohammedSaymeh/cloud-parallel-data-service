@@ -14,8 +14,9 @@
         <!-- Upload Section -->
         <div class="card">
             <h2>1. Upload Dataset</h2>
-            <input type="file" id="fileInput">
+            <input type="file" id="fileInput" accept=".csv,.json,.parquet">
             <button class="btn" onclick="uploadFile()">Upload</button>
+            <p id="uploadMsg"></p>
         </div>
 
         <!-- Job Configuration -->
