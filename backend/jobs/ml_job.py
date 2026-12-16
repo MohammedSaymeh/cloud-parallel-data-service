@@ -8,6 +8,7 @@ sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
 from utils import get_spark_session, read_data, save_results
 from pyspark.sql import functions as F
+from pyspark.sql.window import Window
 from pyspark.ml.feature import VectorAssembler, StringIndexer
 from pyspark.ml.regression import LinearRegression
 from pyspark.ml.classification import LogisticRegression
@@ -81,10 +82,70 @@ def _parse_feature_cols(df, feature_cols, target_col=None, exclude_target=True):
 def _split_train_test(data, test_size):
     if not (0.0 < test_size < 1.0):
         raise ValueError("Invalid 'test_size': must be strictly between 0 and 1 (e.g., 0.2).")
-    train_df, test_df = data.randomSplit([1.0 - test_size, test_size], seed=42)
-    if train_df.count() == 0 or test_df.count() == 0:
-        return data, data
-    return train_df, test_df
+    total_rows = data.count()
+    if total_rows < 2:
+        raise ValueError(
+            "Insufficient rows to create disjoint train and test splits without data leakage (need at least 2 rows)."
+        )
+    test_count = max(1, min(total_rows - 1, int(round(total_rows * test_size))))
+    train_count = total_rows - test_count
+
+    indexed = (
+        data.withColumn("__rand__", F.rand(seed=42))
+        .withColumn("__rn__", F.row_number().over(Window.orderBy("__rand__")))
+        .cache()
+    )
+    train_df = indexed.filter(F.col("__rn__") <= train_count).drop("__rand__", "__rn__")
+    test_df = indexed.filter(F.col("__rn__") > train_count).drop("__rand__", "__rn__")
+    return train_df, test_df, indexed
+
+
+def _stratified_split_train_test(data, label_col, test_size):
+    if not (0.0 < test_size < 1.0):
+        raise ValueError("Invalid 'test_size': must be strictly between 0 and 1 (e.g., 0.2).")
+    total_rows = data.count()
+    if total_rows < 3:
+        raise ValueError(
+            "Insufficient rows to create disjoint train and test splits with at least 2 classes without data leakage."
+        )
+
+    class_window = Window.partitionBy(label_col).orderBy("__rand__")
+    indexed = (
+        data.withColumn("__rand__", F.rand(seed=42))
+        .withColumn("__cls_rn__", F.row_number().over(class_window))
+        .withColumn("__cls_cnt__", F.count(F.lit(1)).over(Window.partitionBy(label_col)))
+        .withColumn(
+            "__train_quota__",
+            F.when(F.col("__cls_cnt__") == 1, F.lit(1)).otherwise(
+                F.greatest(
+                    F.lit(1),
+                    F.least(
+                        F.col("__cls_cnt__") - F.lit(1),
+                        F.round(F.col("__cls_cnt__") * F.lit(1.0 - test_size)).cast("int"),
+                    ),
+                )
+            ),
+        )
+        .cache()
+    )
+
+    train_df = indexed.filter(F.col("__cls_rn__") <= F.col("__train_quota__")).drop(
+        "__rand__", "__cls_rn__", "__cls_cnt__", "__train_quota__"
+    )
+    test_df = indexed.filter(F.col("__cls_rn__") > F.col("__train_quota__")).drop(
+        "__rand__", "__cls_rn__", "__cls_cnt__", "__train_quota__"
+    )
+
+    train_count = train_df.count()
+    test_count = test_df.count()
+    train_classes = train_df.select(label_col).distinct().count()
+    if train_count < 2 or test_count < 1 or train_classes < 2:
+        indexed.unpersist()
+        raise ValueError(
+            "Dataset is too small or too imbalanced to split into disjoint train and test sets with at least 2 classes in training without data leakage."
+        )
+
+    return train_df, test_df, indexed
 
 
 def _run_linear_regression(df, params):
@@ -114,37 +175,40 @@ def _run_linear_regression(df, params):
     assembler = VectorAssembler(inputCols=feature_cols, outputCol="features", handleInvalid="skip")
     data = assembler.transform(work_df).select("features", target_col)
 
-    train_df, test_df = _split_train_test(data, test_size)
-    train_rows = train_df.count()
-    test_rows = test_df.count()
+    train_df, test_df, cached_split = _split_train_test(data, test_size)
+    try:
+        train_rows = train_df.count()
+        test_rows = test_df.count()
 
-    lr = LinearRegression(featuresCol="features", labelCol=target_col)
-    model = lr.fit(train_df)
-    preds = model.transform(test_df)
+        lr = LinearRegression(featuresCol="features", labelCol=target_col)
+        model = lr.fit(train_df)
+        preds = model.transform(test_df)
 
-    rmse_val = _clean_float(
-        RegressionEvaluator(labelCol=target_col, predictionCol="prediction", metricName="rmse").evaluate(preds)
-    )
-    mse_val = _clean_float(
-        RegressionEvaluator(labelCol=target_col, predictionCol="prediction", metricName="mse").evaluate(preds)
-    )
-    mae_val = _clean_float(
-        RegressionEvaluator(labelCol=target_col, predictionCol="prediction", metricName="mae").evaluate(preds)
-    )
-    r2_val = _clean_float(
-        RegressionEvaluator(labelCol=target_col, predictionCol="prediction", metricName="r2").evaluate(preds)
-    )
+        rmse_val = _clean_float(
+            RegressionEvaluator(labelCol=target_col, predictionCol="prediction", metricName="rmse").evaluate(preds)
+        )
+        mse_val = _clean_float(
+            RegressionEvaluator(labelCol=target_col, predictionCol="prediction", metricName="mse").evaluate(preds)
+        )
+        mae_val = _clean_float(
+            RegressionEvaluator(labelCol=target_col, predictionCol="prediction", metricName="mae").evaluate(preds)
+        )
+        r2_val = _clean_float(
+            RegressionEvaluator(labelCol=target_col, predictionCol="prediction", metricName="r2").evaluate(preds)
+        )
 
-    coef_list = [_clean_float(x) for x in model.coefficients]
-    coef_map = {col: coef_list[idx] for idx, col in enumerate(feature_cols)}
-    intercept_val = _clean_float(model.intercept)
+        coef_list = [_clean_float(x) for x in model.coefficients]
+        coef_map = {col: coef_list[idx] for idx, col in enumerate(feature_cols)}
+        intercept_val = _clean_float(model.intercept)
 
-    sample_preds = []
-    for row in preds.select(target_col, "prediction").limit(5).collect():
-        sample_preds.append({
-            "actual": _clean_float(row[target_col]),
-            "predicted": _clean_float(row["prediction"]),
-        })
+        sample_preds = []
+        for row in preds.select(target_col, "prediction").limit(5).collect():
+            sample_preds.append({
+                "actual": _clean_float(row[target_col]),
+                "predicted": _clean_float(row["prediction"]),
+            })
+    finally:
+        cached_split.unpersist()
 
     metrics = {
         "rmse": rmse_val,
@@ -155,6 +219,7 @@ def _run_linear_regression(df, params):
     details = {
         "target_col": target_col,
         "feature_cols": feature_cols,
+        "split_method": "disjoint_random",
         "train_rows": train_rows,
         "test_rows": test_rows,
         "intercept": intercept_val,
@@ -206,8 +271,10 @@ def _run_logistic_regression(df, params):
 
     work_df = work_df.dropna(subset=feature_cols + ["__label__"])
     rows_used = work_df.count()
-    if rows_used < 2:
-        raise ValueError("Insufficient valid rows after removing nulls for logistic_regression (need at least 2).")
+    if rows_used < 3:
+        raise ValueError(
+            "Insufficient valid rows after removing nulls for logistic_regression (need at least 3 for disjoint split)."
+        )
 
     num_classes = work_df.select("__label__").distinct().count()
     if num_classes < 2:
@@ -218,46 +285,46 @@ def _run_logistic_regression(df, params):
     assembler = VectorAssembler(inputCols=feature_cols, outputCol="features", handleInvalid="skip")
     data = assembler.transform(work_df).select("features", "__label__")
 
-    train_df, test_df = _split_train_test(data, test_size)
-    if train_df.select("__label__").distinct().count() < 2:
-        train_df, test_df = data, data
+    train_df, test_df, cached_split = _stratified_split_train_test(data, "__label__", test_size)
+    try:
+        train_rows = train_df.count()
+        test_rows = test_df.count()
 
-    train_rows = train_df.count()
-    test_rows = test_df.count()
+        lr = LogisticRegression(featuresCol="features", labelCol="__label__", maxIter=50)
+        model = lr.fit(train_df)
+        preds = model.transform(test_df)
 
-    lr = LogisticRegression(featuresCol="features", labelCol="__label__", maxIter=50)
-    model = lr.fit(train_df)
-    preds = model.transform(test_df)
-
-    acc_val = _clean_float(
-        MulticlassClassificationEvaluator(labelCol="__label__", predictionCol="prediction", metricName="accuracy").evaluate(preds)
-    )
-    prec_val = _clean_float(
-        MulticlassClassificationEvaluator(labelCol="__label__", predictionCol="prediction", metricName="weightedPrecision").evaluate(preds)
-    )
-    rec_val = _clean_float(
-        MulticlassClassificationEvaluator(labelCol="__label__", predictionCol="prediction", metricName="weightedRecall").evaluate(preds)
-    )
-    f1_val = _clean_float(
-        MulticlassClassificationEvaluator(labelCol="__label__", predictionCol="prediction", metricName="f1").evaluate(preds)
-    )
-
-    auc_val = None
-    if num_classes == 2 and preds.select("__label__").distinct().count() == 2:
-        auc_val = _clean_float(
-            BinaryClassificationEvaluator(
-                labelCol="__label__", rawPredictionCol="rawPrediction", metricName="areaUnderROC"
-            ).evaluate(preds)
+        acc_val = _clean_float(
+            MulticlassClassificationEvaluator(labelCol="__label__", predictionCol="prediction", metricName="accuracy").evaluate(preds)
+        )
+        prec_val = _clean_float(
+            MulticlassClassificationEvaluator(labelCol="__label__", predictionCol="prediction", metricName="weightedPrecision").evaluate(preds)
+        )
+        rec_val = _clean_float(
+            MulticlassClassificationEvaluator(labelCol="__label__", predictionCol="prediction", metricName="weightedRecall").evaluate(preds)
+        )
+        f1_val = _clean_float(
+            MulticlassClassificationEvaluator(labelCol="__label__", predictionCol="prediction", metricName="f1").evaluate(preds)
         )
 
-    sample_preds = []
-    for row in preds.select("__label__", "prediction", "probability").limit(5).collect():
-        probs = [_clean_float(p) for p in row["probability"].toArray()] if row["probability"] is not None else []
-        sample_preds.append({
-            "actual": _clean_float(row["__label__"]),
-            "predicted": _clean_float(row["prediction"]),
-            "probability": probs,
-        })
+        auc_val = None
+        if num_classes == 2 and preds.select("__label__").distinct().count() == 2:
+            auc_val = _clean_float(
+                BinaryClassificationEvaluator(
+                    labelCol="__label__", rawPredictionCol="rawPrediction", metricName="areaUnderROC"
+                ).evaluate(preds)
+            )
+
+        sample_preds = []
+        for row in preds.select("__label__", "prediction", "probability").limit(5).collect():
+            probs = [_clean_float(p) for p in row["probability"].toArray()] if row["probability"] is not None else []
+            sample_preds.append({
+                "actual": _clean_float(row["__label__"]),
+                "predicted": _clean_float(row["prediction"]),
+                "probability": probs,
+            })
+    finally:
+        cached_split.unpersist()
 
     metrics = {
         "accuracy": acc_val,
@@ -269,6 +336,7 @@ def _run_logistic_regression(df, params):
     details = {
         "target_col": target_col,
         "feature_cols": feature_cols,
+        "split_method": "disjoint_stratified",
         "train_rows": train_rows,
         "test_rows": test_rows,
         "num_classes": num_classes,
@@ -429,8 +497,9 @@ def _run_fpgrowth(df, params):
                 .filter(F.col("__items__").isNotNull() & (F.size(F.col("__items__")) > 0))
             )
         else:
-            split_col = F.split(F.trim(F.col(items_col).cast("string")), r"\s*,\s*")
-            cleaned_arr = F.expr(f"filter(transform(split(trim(cast(`{items_col}` as string)), '\\\\s*,\\\\s*'), x -> trim(x)), x -> x != '')")
+            cleaned_arr = F.expr(
+                f"filter(transform(split(trim(cast(`{items_col}` as string)), '\\\\s*,\\\\s*'), x -> trim(x)), x -> x != '')"
+            )
             baskets_df = (
                 df.filter(F.col(items_col).isNotNull() & (F.trim(F.col(items_col).cast("string")) != ""))
                 .select(F.array_distinct(cleaned_arr).alias("__items__"))
