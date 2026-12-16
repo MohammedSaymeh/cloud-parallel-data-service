@@ -160,6 +160,12 @@ def submit_job(request: JobRequest):
             "received_params": request.params
         }
 
+    except ValueError as e:
+        raise HTTPException(
+            status_code=422,
+            detail=str(e)
+        ) from e
+
     except Exception:
         logger.exception("submit_job failed")
 
