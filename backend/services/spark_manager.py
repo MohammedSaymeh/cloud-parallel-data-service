@@ -1,69 +1,236 @@
+
 import subprocess
 import os
 import json
 import uuid
 import logging
 import sys
+import pyspark
+
+from threading import Thread
+from services import job_store
+
 
 JOB_SCRIPTS = {
     "stats": "jobs/stats_job.py",
     "ml": "jobs/ml_job.py",
+    "clean": "jobs/clean_job.py",
 }
 
 class SparkManager:
-    JOBS = {}  # Class attribute to store all jobs
+    JOBS = {}
     logger = logging.getLogger("spark_manager")
 
-    # Configure a non-persistent console handler (do not write logs to disk)
     if not logger.handlers:
         ch = logging.StreamHandler(stream=sys.stderr)
-        fmt = logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s")
+        fmt = logging.Formatter(
+            "%(asctime)s %(levelname)s %(name)s %(message)s"
+        )
         ch.setFormatter(fmt)
         logger.addHandler(ch)
 
     logger.setLevel(logging.DEBUG)
-    
+
+    @staticmethod
+    def _build_spark_runtime():
+        """
+        Resolve Spark and Python from the active virtual environment.
+        """
+
+        pyspark_root = os.path.dirname(
+            os.path.abspath(pyspark.__file__)
+        )
+
+        jars_dir = os.path.join(pyspark_root, "jars")
+        bin_dir = os.path.join(pyspark_root, "bin")
+
+        if not os.path.isdir(jars_dir):
+            raise RuntimeError(
+                f"Spark jars directory not found: {jars_dir}"
+            )
+
+        if os.name == "nt":
+            spark_submit = os.path.join(
+                bin_dir, "spark-submit.cmd"
+            )
+
+            if not os.path.isfile(spark_submit):
+                raise RuntimeError(
+                    f"spark-submit.cmd not found: {spark_submit}"
+                )
+
+            command = [
+                "cmd", "/d", "/c", spark_submit
+            ]
+
+        else:
+            spark_submit = os.path.join(
+                bin_dir, "spark-submit"
+            )
+
+            if not os.path.isfile(spark_submit):
+                raise RuntimeError(
+                    f"spark-submit not found: {spark_submit}"
+                )
+
+            command = [spark_submit]
+
+        env = os.environ.copy()
+
+        env["SPARK_HOME"] = pyspark_root
+        env["PYSPARK_PYTHON"] = sys.executable
+        env["PYSPARK_DRIVER_PYTHON"] = sys.executable
+
+        java_home = env.get("JAVA_HOME")
+
+        if java_home:
+            java_bin = os.path.join(java_home, "bin")
+            env["PATH"] = (
+                java_bin + os.pathsep + env.get("PATH", "")
+            )
+
+        SparkManager.logger.info(
+            "Spark home: %s", pyspark_root
+        )
+        SparkManager.logger.info(
+            "Python executable: %s", sys.executable
+        )
+
+        return command, env
+
     @staticmethod
     def submit_job(job_type: str, filename: str, params: dict = None):
-        if params is None:
-            params = {}
+
+        params = dict(params or {})
 
         job_id = str(uuid.uuid4())
+
         script_rel = JOB_SCRIPTS.get(job_type)
+
         if not script_rel:
-            raise ValueError(f"Unknown job type: {job_type}")
+            raise ValueError(
+                f"Unknown job type: {job_type}"
+            )
 
-        # ✅ absolute paths (مهم جدًا عشان الـ working directory ما يلخبط)
-        backend_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # .../backend
-        storage_dir = os.path.abspath(os.path.join(backend_dir, "..", "storage"))
+        backend_dir = os.path.dirname(
+            os.path.dirname(os.path.abspath(__file__))
+        )
 
-        script_path = os.path.join(backend_dir, script_rel)
-        input_path = os.path.join(storage_dir, filename)
-        output_path = os.path.join(storage_dir, f"{job_id}_results.json")
-        log_path = os.path.join(storage_dir, f"{job_id}.log")
+        storage_dir = os.path.abspath(
+            os.path.join(backend_dir, "..", "storage")
+        )
 
-        spark_cmd = ["cmd", "/c", "spark-submit"] if os.name == "nt" else ["spark-submit"]
+        os.makedirs(storage_dir, exist_ok=True)
 
-        args = [
-            *spark_cmd,
+        script_path = os.path.join(
+            backend_dir, script_rel
+        )
+
+        input_path = os.path.join(
+            storage_dir, filename
+        )
+
+        output_path = os.path.join(
+            storage_dir, f"{job_id}_results.json"
+        )
+
+        log_path = os.path.join(
+            storage_dir, f"{job_id}.log"
+        )
+
+        # Validate worker count.
+
+        workers = params.get("num_workers")
+
+        if workers not in (None, ""):
+
+            if isinstance(workers, bool):
+                raise ValueError("Invalid num_workers")
+
+            if str(workers) not in {"1", "2", "4", "8"}:
+                raise ValueError(
+                    "num_workers must be 1, 2, 4 or 8"
+                )
+
+            workers = int(workers)
+            params["num_workers"] = workers
+
+        else:
+            workers = None
+
+        # Resolve Spark runtime.
+
+        spark_cmd, spark_env = (
+            SparkManager._build_spark_runtime()
+        )
+
+        args = list(spark_cmd)
+
+        if workers is not None:
+            args += [
+                "--master",
+                f"local[{workers}]"
+            ]
+
+        args += [
             script_path,
             "--input", input_path,
             "--output", output_path,
         ]
 
-        if job_type == "ml":
-            # Write params to a file to avoid issues with quoting JSON on Windows
-            params_path = os.path.join(storage_dir, f"{job_id}_params.json")
-            params_json = json.dumps(params)
-            with open(params_path, "w", encoding="utf-8") as pf:
-                pf.write(params_json)
-            SparkManager.logger.info("Wrote params file for job_id=%s -> %s", job_id, params_path)
-            SparkManager.logger.debug("Params content: %s", params_json)
-            args += ["--params-file", params_path]
+        params_path = None
+
+        if job_type in {"ml", "clean"}:
+
+            params_path = os.path.join(
+                storage_dir,
+                f"{job_id}_params.json"
+            )
+
+            with open(
+                params_path, "w", encoding="utf-8"
+            ) as pf:
+                json.dump(params, pf)
+
+            args += [
+                "--params-file",
+                params_path
+            ]
+
+        # Persist submitted job before starting Spark.
+
+        job_store.init_db()
+
+        job_store.create_job(
+            job_id,
+            job_type,
+            filename,
+            params,
+            output_path,
+            log_path
+        )
+
+        process = None
 
         try:
-            log_f = open(log_path, "w", encoding="utf-8")
-            process = subprocess.Popen(args, stdout=log_f, stderr=log_f)
+
+            with open(
+                log_path, "w", encoding="utf-8"
+            ) as log_f:
+
+                process = subprocess.Popen(
+                    args,
+                    stdout=log_f,
+                    stderr=log_f,
+                    env=spark_env
+                )
+
+            if not job_store.update_job(
+                job_id, status="RUNNING"
+            ):
+                raise RuntimeError(
+                    "Could not update job status"
+                )
 
             SparkManager.JOBS[job_id] = {
                 "status": "RUNNING",
@@ -72,76 +239,170 @@ class SparkManager:
                 "log_path": log_path,
                 "type": job_type,
             }
+
+            monitor = Thread(
+                target=SparkManager._monitor_job,
+                args=(
+                    job_id,
+                    process,
+                    output_path
+                ),
+                daemon=True
+            )
+
+            monitor.start()
+
+            SparkManager.logger.info(
+                "Started job %s", job_id
+            )
+
             return job_id
+
         except Exception as e:
-            print(f"Failed to submit spark job: {e}")
+
+            if process is not None:
+                try:
+                    if process.poll() is None:
+                        process.terminate()
+                        process.wait(timeout=10)
+
+                except Exception:
+                    SparkManager.logger.exception(
+                        "Could not stop process"
+                    )
+
+            job_store.update_job(
+                job_id,
+                status="FAILED",
+                error=str(e)
+            )
+
+            if job_id in SparkManager.JOBS:
+                SparkManager.JOBS[job_id]["status"] = "FAILED"
+
+            SparkManager.logger.exception(
+                "Failed to submit job %s", job_id
+            )
+
             raise
 
     @staticmethod
-    def get_job_status(job_id: str):
-        job = SparkManager.JOBS.get(job_id)
+    def _monitor_job(job_id, process, output_path):
 
-        # If job not tracked in memory, but results file exists on disk,
-        # consider the job completed (handles server restarts).
-        backend_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        storage_dir = os.path.abspath(os.path.join(backend_dir, "..", "storage"))
-        fallback_path = os.path.join(storage_dir, f"{job_id}_results.json")
+        exit_code = None
+        status = "FAILED"
+        error = None
 
-        if not job:
-            if os.path.exists(fallback_path):
-                SparkManager.logger.info(
-                    "Fallback: results file found for job_id=%s -> %s; treating as COMPLETED",
-                    job_id,
-                    fallback_path,
+        try:
+
+            exit_code = process.wait()
+
+            if exit_code != 0:
+                raise RuntimeError(
+                    f"Spark exited with code {exit_code}"
                 )
-                return "COMPLETED"
-            return None
 
-        proc = job["process"]
-        if proc.poll() is None:
-            job["status"] = "RUNNING"
-        else:
-            job["status"] = "COMPLETED" if proc.returncode == 0 else "FAILED"
+            if not os.path.isfile(output_path):
+                raise RuntimeError(
+                    "Spark result file is missing"
+                )
 
-            # If process says completed but the expected output_path was cleaned
-            # or missing, but a results file exists on disk, prefer that file.
-            if job["status"] == "COMPLETED":
-                out = job.get("output_path", "")
-                if not os.path.exists(out) and os.path.exists(fallback_path):
-                    SparkManager.logger.info(
-                        "Process completed but output missing; using fallback results for job_id=%s -> %s",
-                        job_id,
-                        fallback_path,
-                    )
-                    job["output_path"] = fallback_path
+            with open(
+                output_path, "r", encoding="utf-8"
+            ) as f:
+                result = json.load(f)
 
-        return job["status"]
+            if not isinstance(result, dict):
+                raise ValueError(
+                    "Invalid result format"
+                )
+
+            if result.get("error"):
+                raise RuntimeError(
+                    str(result["error"])
+                )
+
+            status = "COMPLETED"
+
+        except Exception as e:
+
+            error = str(e)
+
+            SparkManager.logger.error(
+                "Job %s failed: %s",
+                job_id,
+                error
+            )
+
+        try:
+
+            job_store.update_job(
+                job_id,
+                status=status,
+                error=error,
+                exit_code=exit_code
+            )
+
+            saved_job = job_store.get_job(job_id)
+
+            if job_id in SparkManager.JOBS and saved_job:
+                SparkManager.JOBS[job_id]["status"] = (
+                    saved_job["status"]
+                )
+
+            SparkManager.logger.info(
+                "Job %s finished with status %s",
+                job_id,
+                saved_job["status"] if saved_job else status
+            )
+
+        except Exception:
+
+            SparkManager.logger.exception(
+                "Could not persist job %s",
+                job_id
+            )
+
+    @staticmethod
+    def get_job_status(job_id: str):
+
+        job = job_store.get_job(job_id)
+
+        return job["status"] if job else None
 
     @staticmethod
     def get_job_result(job_id: str):
-        job = SparkManager.JOBS.get(job_id)
-        # If job not tracked in memory (e.g., server restarted), try to
-        # locate a results file on disk: <storage>/<job_id>_results.json
-        if not job:
-            backend_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-            storage_dir = os.path.abspath(os.path.join(backend_dir, "..", "storage"))
-            fallback_path = os.path.join(storage_dir, f"{job_id}_results.json")
-            if os.path.exists(fallback_path):
-                SparkManager.logger.info(
-                    "Reading job results from fallback file for job_id=%s -> %s",
-                    job_id,
-                    fallback_path,
-                )
-                with open(fallback_path, "r", encoding="utf-8") as f:
-                    return json.load(f)
+
+        job = job_store.get_job(job_id)
+
+        if not job or job["status"] != "COMPLETED":
             return None
 
-        SparkManager.get_job_status(job_id)
-        if job["status"] != "COMPLETED":
+        output_path = job.get("output_path")
+
+        if not output_path or not os.path.isfile(output_path):
             return None
 
-        output_path = job["output_path"]
-        if os.path.exists(output_path):
-            with open(output_path, "r", encoding="utf-8") as f:
-                return json.load(f)
-        return None
+        try:
+
+            with open(
+                output_path, "r", encoding="utf-8"
+            ) as f:
+                result = json.load(f)
+
+            if not isinstance(result, dict):
+                return None
+
+            if result.get("error"):
+                return None
+
+            return result
+
+        except (OSError, ValueError):
+
+            SparkManager.logger.exception(
+                "Could not read results for job %s",
+                job_id
+            )
+
+            return None

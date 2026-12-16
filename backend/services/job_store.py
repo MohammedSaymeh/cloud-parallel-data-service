@@ -165,3 +165,48 @@ def update_job(job_id, status=None, error=None, exit_code=None,
         )
 
         return True
+
+
+def recover_unfinished_jobs():
+    """
+    Mark unfinished jobs as INTERRUPTED after server restart.
+    Only SUBMITTED and RUNNING jobs are affected.
+    """
+
+    init_db()
+
+    finished = utc_now()
+
+    error_message = (
+        "Job interrupted because the server restarted."
+    )
+
+    with closing(sqlite3.connect(DB_PATH)) as conn, conn:
+        cursor = conn.execute("""
+            UPDATE jobs
+            SET
+                status = 'INTERRUPTED',
+                finished_at = COALESCE(finished_at, ?),
+                error = COALESCE(error, ?)
+            WHERE status IN ('SUBMITTED', 'RUNNING')
+        """, (finished, error_message))
+
+        recovered = cursor.rowcount
+
+    return recovered
+
+
+def list_jobs(limit=100, offset=0):
+    """Return persisted jobs, newest first."""
+
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        conn.row_factory = sqlite3.Row
+
+        rows = conn.execute("""
+            SELECT *
+            FROM jobs
+            ORDER BY created_at DESC, job_id DESC
+            LIMIT ? OFFSET ?
+        """, (limit, offset)).fetchall()
+
+        return [dict(row) for row in rows]
