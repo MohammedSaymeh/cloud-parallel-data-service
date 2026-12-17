@@ -166,7 +166,49 @@ class SparkManager:
 
         args = list(spark_cmd)
 
-        if workers is not None:
+        master_url = os.environ.get("SPARK_MASTER_URL", "").strip()
+
+        if master_url:
+            requested_workers = workers or 1
+            available_workers = int(os.environ.get("SPARK_AVAILABLE_WORKERS", "2"))
+            worker_cores = int(os.environ.get("SPARK_WORKER_CORES", "2"))
+
+            if available_workers < 1 or worker_cores < 1:
+                raise RuntimeError("Invalid Spark cluster configuration")
+
+            if requested_workers > available_workers:
+                raise ValueError(
+                    f"Requested {requested_workers} workers, "
+                    f"but configured capacity is {available_workers}"
+                )
+
+            params["num_workers"] = requested_workers
+
+            args += [
+                "--master", master_url,
+                "--deploy-mode", "client",
+                "--driver-memory",
+                os.environ.get("SPARK_DRIVER_MEMORY", "1g"),
+                "--executor-memory",
+                os.environ.get("SPARK_EXECUTOR_MEMORY", "768m"),
+                "--executor-cores", str(worker_cores),
+                "--conf",
+                f"spark.cores.max={requested_workers * worker_cores}",
+                "--conf",
+                "spark.dynamicAllocation.enabled=false",
+            ]
+
+            driver_host = os.environ.get("SPARK_DRIVER_HOST")
+
+            if driver_host:
+                args += [
+                    "--conf",
+                    f"spark.driver.host={driver_host}",
+                    "--conf",
+                    f"spark.driver.bindAddress={driver_host}",
+                ]
+
+        elif workers is not None:
             args += [
                 "--master",
                 f"local[{workers}]"
