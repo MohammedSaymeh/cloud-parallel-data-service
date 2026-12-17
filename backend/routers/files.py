@@ -4,7 +4,7 @@ import json
 import logging
 import os
 import shutil
-import subprocess
+import time
 import uuid
 
 import pyarrow.parquet as pq
@@ -41,6 +41,16 @@ def job_error(job_id: str) -> str:
     return error.strip().split("\n")[0][:200]
 
 
+def wait_for_job(job_id: str):
+    """Waits for the status, not the process: the monitor saves it a bit later."""
+    deadline = time.monotonic() + JOB_TIMEOUT
+    while SparkManager.get_job_status(job_id) in ("SUBMITTED", "RUNNING"):
+        if time.monotonic() > deadline:
+            SparkManager.JOBS[job_id]["process"].kill()
+            raise HTTPException(status_code=500, detail="The job took too long")
+        time.sleep(0.5)
+
+
 def run_job(job_type: str, filename: str, params: dict = None) -> dict:
     """Runs a spark job and waits for its result."""
     if not storage.file_exists(filename):
@@ -52,13 +62,7 @@ def run_job(job_type: str, filename: str, params: dict = None) -> dict:
         logger.exception("could not start the %s job", job_type)
         raise HTTPException(status_code=500, detail="Could not start the job")
 
-    process = SparkManager.JOBS[job_id]["process"]
-    try:
-        process.wait(timeout=JOB_TIMEOUT)
-    except subprocess.TimeoutExpired:
-        process.kill()
-        raise HTTPException(status_code=500, detail="The job took too long")
-
+    wait_for_job(job_id)
     result = SparkManager.get_job_result(job_id)
     if result is None or "error" in result:
         reason = job_error(job_id)
