@@ -118,6 +118,31 @@ input[type="number"] {
     color: #c0392b;
 }
 
+.status {
+    padding: 2px 8px;
+    border-radius: 10px;
+    font-size: 13px;
+    background: #dfe6e9;
+}
+
+.status-completed {
+    background: #d4efdf;
+    color: #1e7e34;
+}
+
+.status-running,
+.status-submitted {
+    background: #d6eaf8;
+    color: #1f618d;
+}
+
+.status-failed,
+.status-interrupted,
+.status-cancelled {
+    background: #fadbd8;
+    color: #c0392b;
+}
+
 #prepareMsg.error {
     color: #c0392b;
 }
