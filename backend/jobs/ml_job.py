@@ -21,6 +21,8 @@ from pyspark.ml.evaluation import (
     ClusteringEvaluator,
 )
 
+SMALL_DATASET_WINDOW_THRESHOLD = 1000
+
 
 def _clean_float(val, digits=6):
     if val is None:
@@ -82,70 +84,104 @@ def _parse_feature_cols(df, feature_cols, target_col=None, exclude_target=True):
 def _split_train_test(data, test_size):
     if not (0.0 < test_size < 1.0):
         raise ValueError("Invalid 'test_size': must be strictly between 0 and 1 (e.g., 0.2).")
-    total_rows = data.count()
+
+    scored = data.withColumn("__rand__", F.rand(seed=42)).cache()
+    total_rows = scored.count()
     if total_rows < 2:
+        scored.unpersist()
         raise ValueError(
             "Insufficient rows to create disjoint train and test splits without data leakage (need at least 2 rows)."
         )
-    test_count = max(1, min(total_rows - 1, int(round(total_rows * test_size))))
-    train_count = total_rows - test_count
 
-    indexed = (
-        data.withColumn("__rand__", F.rand(seed=42))
-        .withColumn("__rn__", F.row_number().over(Window.orderBy("__rand__")))
-        .cache()
+    train_df = scored.filter(F.col("__rand__") >= test_size).drop("__rand__")
+    test_df = scored.filter(F.col("__rand__") < test_size).drop("__rand__")
+    train_count = train_df.count()
+    test_count = test_df.count()
+
+    if train_count > 0 and test_count > 0:
+        return train_df, test_df, scored, "distributed_random"
+
+    if total_rows <= SMALL_DATASET_WINDOW_THRESHOLD:
+        test_quota = max(1, min(total_rows - 1, int(round(total_rows * test_size))))
+        train_quota = total_rows - test_quota
+        numbered = scored.withColumn("__rn__", F.row_number().over(Window.orderBy("__rand__"))).cache()
+        numbered.count()
+        scored.unpersist()
+        train_df = numbered.filter(F.col("__rn__") <= train_quota).drop("__rand__", "__rn__")
+        test_df = numbered.filter(F.col("__rn__") > train_quota).drop("__rand__", "__rn__")
+        return train_df, test_df, numbered, "disjoint_random_small_fallback"
+
+    scored.unpersist()
+    raise ValueError(
+        "Distributed split produced an empty train or test set; adjust 'test_size' or provide more balanced data."
     )
-    train_df = indexed.filter(F.col("__rn__") <= train_count).drop("__rand__", "__rn__")
-    test_df = indexed.filter(F.col("__rn__") > train_count).drop("__rand__", "__rn__")
-    return train_df, test_df, indexed
 
 
 def _stratified_split_train_test(data, label_col, test_size):
     if not (0.0 < test_size < 1.0):
         raise ValueError("Invalid 'test_size': must be strictly between 0 and 1 (e.g., 0.2).")
-    total_rows = data.count()
+
+    scored = data.withColumn("__rand__", F.rand(seed=42)).cache()
+    total_rows = scored.count()
     if total_rows < 3:
+        scored.unpersist()
         raise ValueError(
             "Insufficient rows to create disjoint train and test splits with at least 2 classes without data leakage."
         )
 
-    class_window = Window.partitionBy(label_col).orderBy("__rand__")
-    indexed = (
-        data.withColumn("__rand__", F.rand(seed=42))
-        .withColumn("__cls_rn__", F.row_number().over(class_window))
-        .withColumn("__cls_cnt__", F.count(F.lit(1)).over(Window.partitionBy(label_col)))
-        .withColumn(
-            "__train_quota__",
-            F.when(F.col("__cls_cnt__") == 1, F.lit(1)).otherwise(
-                F.greatest(
-                    F.lit(1),
-                    F.least(
-                        F.col("__cls_cnt__") - F.lit(1),
-                        F.round(F.col("__cls_cnt__") * F.lit(1.0 - test_size)).cast("int"),
-                    ),
-                )
-            ),
-        )
-        .cache()
-    )
-
-    train_df = indexed.filter(F.col("__cls_rn__") <= F.col("__train_quota__")).drop(
-        "__rand__", "__cls_rn__", "__cls_cnt__", "__train_quota__"
-    )
-    test_df = indexed.filter(F.col("__cls_rn__") > F.col("__train_quota__")).drop(
-        "__rand__", "__cls_rn__", "__cls_cnt__", "__train_quota__"
-    )
-
+    train_df = scored.filter(F.col("__rand__") >= test_size).drop("__rand__")
+    test_df = scored.filter(F.col("__rand__") < test_size).drop("__rand__")
     train_count = train_df.count()
     test_count = test_df.count()
     train_classes = train_df.select(label_col).distinct().count()
-    if train_count < 2 or test_count < 1 or train_classes < 2:
+
+    if train_count >= 2 and test_count >= 1 and train_classes >= 2:
+        return train_df, test_df, scored, "distributed_random"
+
+    if total_rows <= SMALL_DATASET_WINDOW_THRESHOLD:
+        class_window = Window.partitionBy(label_col).orderBy("__rand__")
+        indexed = (
+            scored.withColumn("__cls_rn__", F.row_number().over(class_window))
+            .withColumn("__cls_cnt__", F.count(F.lit(1)).over(Window.partitionBy(label_col)))
+            .withColumn(
+                "__train_quota__",
+                F.when(F.col("__cls_cnt__") == 1, F.lit(1)).otherwise(
+                    F.greatest(
+                        F.lit(1),
+                        F.least(
+                            F.col("__cls_cnt__") - F.lit(1),
+                            F.round(F.col("__cls_cnt__") * F.lit(1.0 - test_size)).cast("int"),
+                        ),
+                    )
+                ),
+            )
+            .cache()
+        )
+        indexed.count()
+        scored.unpersist()
+
+        train_df = indexed.filter(F.col("__cls_rn__") <= F.col("__train_quota__")).drop(
+            "__rand__", "__cls_rn__", "__cls_cnt__", "__train_quota__"
+        )
+        test_df = indexed.filter(F.col("__cls_rn__") > F.col("__train_quota__")).drop(
+            "__rand__", "__cls_rn__", "__cls_cnt__", "__train_quota__"
+        )
+
+        train_count = train_df.count()
+        test_count = test_df.count()
+        train_classes = train_df.select(label_col).distinct().count()
+        if train_count >= 2 and test_count >= 1 and train_classes >= 2:
+            return train_df, test_df, indexed, "disjoint_stratified_small_fallback"
+
         indexed.unpersist()
         raise ValueError(
             "Dataset is too small or too imbalanced to split into disjoint train and test sets with at least 2 classes in training without data leakage."
         )
 
-    return train_df, test_df, indexed
+    scored.unpersist()
+    raise ValueError(
+        "Distributed split could not keep at least 2 classes in training and a non-empty test set; adjust 'test_size' or check class balance."
+    )
 
 
 def _run_linear_regression(df, params):
@@ -175,7 +211,7 @@ def _run_linear_regression(df, params):
     assembler = VectorAssembler(inputCols=feature_cols, outputCol="features", handleInvalid="skip")
     data = assembler.transform(work_df).select("features", target_col)
 
-    train_df, test_df, cached_split = _split_train_test(data, test_size)
+    train_df, test_df, cached_split, split_method = _split_train_test(data, test_size)
     try:
         train_rows = train_df.count()
         test_rows = test_df.count()
@@ -219,7 +255,7 @@ def _run_linear_regression(df, params):
     details = {
         "target_col": target_col,
         "feature_cols": feature_cols,
-        "split_method": "disjoint_random",
+        "split_method": split_method,
         "train_rows": train_rows,
         "test_rows": test_rows,
         "intercept": intercept_val,
@@ -260,39 +296,62 @@ def _run_logistic_regression(df, params):
     work_df = df.select(*selected_cols).dropna()
 
     dtype_map = {c: t.lower() for c, t in work_df.dtypes}
-    if dtype_map.get(target_col, "").startswith("string"):
-        indexer = StringIndexer(inputCol=target_col, outputCol="__label__", handleInvalid="skip")
-        work_df = indexer.fit(work_df).transform(work_df)
-    else:
-        work_df = work_df.withColumn("__label__", F.col(target_col).cast("double"))
+    is_string_target = dtype_map.get(target_col, "").startswith("string")
 
     for c in feature_cols:
         work_df = work_df.withColumn(c, F.col(c).cast("double"))
 
-    work_df = work_df.dropna(subset=feature_cols + ["__label__"])
+    if is_string_target:
+        work_df = work_df.withColumn("__raw_label__", F.trim(F.col(target_col).cast("string")))
+        work_df = work_df.filter(F.col("__raw_label__").isNotNull() & (F.col("__raw_label__") != ""))
+    else:
+        work_df = work_df.withColumn("__raw_label__", F.col(target_col).cast("double"))
+
+    work_df = work_df.dropna(subset=feature_cols + ["__raw_label__"])
     rows_used = work_df.count()
     if rows_used < 3:
         raise ValueError(
             "Insufficient valid rows after removing nulls for logistic_regression (need at least 3 for disjoint split)."
         )
 
-    num_classes = work_df.select("__label__").distinct().count()
-    if num_classes < 2:
+    total_classes = work_df.select("__raw_label__").distinct().count()
+    if total_classes < 2:
         raise ValueError(
-            f"Logistic Regression requires at least 2 distinct target classes; '{target_col}' has {num_classes}."
+            f"Logistic Regression requires at least 2 distinct target classes; '{target_col}' has {total_classes}."
         )
 
-    assembler = VectorAssembler(inputCols=feature_cols, outputCol="features", handleInvalid="skip")
-    data = assembler.transform(work_df).select("features", "__label__")
-
-    train_df, test_df, cached_split = _stratified_split_train_test(data, "__label__", test_size)
+    train_raw, test_raw, cached_split, split_method = _stratified_split_train_test(
+        work_df.select(*(feature_cols + ["__raw_label__"])), "__raw_label__", test_size
+    )
     try:
-        train_rows = train_df.count()
-        test_rows = test_df.count()
+        label_mapping = None
+        if is_string_target:
+            indexer_model = StringIndexer(
+                inputCol="__raw_label__", outputCol="__label__", handleInvalid="skip"
+            ).fit(train_raw)
+            train_indexed = indexer_model.transform(train_raw)
+            test_indexed = indexer_model.transform(test_raw)
+            label_mapping = list(indexer_model.labels)
+        else:
+            train_indexed = train_raw.withColumn("__label__", F.col("__raw_label__"))
+            test_indexed = test_raw.withColumn("__label__", F.col("__raw_label__"))
+
+        assembler = VectorAssembler(inputCols=feature_cols, outputCol="features", handleInvalid="skip")
+        train_data = assembler.transform(train_indexed).select("features", "__label__")
+        test_data = assembler.transform(test_indexed).select("features", "__label__")
+
+        train_rows = train_data.count()
+        test_rows = test_data.count()
+        num_classes = train_data.select("__label__").distinct().count()
+
+        if train_rows < 2 or test_rows < 1 or num_classes < 2:
+            raise ValueError(
+                "Insufficient valid rows or classes after fitting encoder on training split only."
+            )
 
         lr = LogisticRegression(featuresCol="features", labelCol="__label__", maxIter=50)
-        model = lr.fit(train_df)
-        preds = model.transform(test_df)
+        model = lr.fit(train_data)
+        preds = model.transform(test_data)
 
         acc_val = _clean_float(
             MulticlassClassificationEvaluator(labelCol="__label__", predictionCol="prediction", metricName="accuracy").evaluate(preds)
@@ -336,12 +395,15 @@ def _run_logistic_regression(df, params):
     details = {
         "target_col": target_col,
         "feature_cols": feature_cols,
-        "split_method": "disjoint_stratified",
+        "split_method": split_method,
         "train_rows": train_rows,
         "test_rows": test_rows,
         "num_classes": num_classes,
         "predictions_sample": sample_preds,
     }
+    if label_mapping is not None:
+        details["label_mapping"] = label_mapping
+
     return {
         "algorithm": "logistic_regression",
         "rows_used": rows_used,
