@@ -4,24 +4,25 @@ import sys
 sys.path.append(os.getcwd())
 sys.path.append(os.path.join(os.getcwd(), "backend", "jobs"))
 
+from pyspark.sql import functions as F
 from backend.jobs.utils import get_spark_session, read_data, save_results
-from backend.jobs.ml_job import run_ml_job
+from backend.jobs.ml_job import run_ml_job, _split_train_test, _stratified_split_train_test
 
 spark = get_spark_session("TestMLAssertions")
 
 ml_csv = "tests/ml_sample.csv"
 with open(ml_csv, "w", encoding="utf-8") as f:
-    f.write("experience,hours,salary,high_earner,unused_col\n")
-    f.write("1,2,1000,0,\n")
-    f.write("2,3,1500,0,\n")
-    f.write("3,4,2000,0,note\n")
-    f.write("4,5,2500,0,\n")
-    f.write("5,6,3000,1,\n")
-    f.write("6,7,3500,1,note\n")
-    f.write("7,8,4000,1,\n")
-    f.write("8,9,4500,1,\n")
-    f.write("9,10,5000,1,\n")
-    f.write("10,11,5500,1,\n")
+    f.write("experience,hours,salary,high_earner,tier,unused_col\n")
+    f.write("1,2,1000,0,low,\n")
+    f.write("2,3,1500,0,low,\n")
+    f.write("3,4,2000,0,low,note\n")
+    f.write("4,5,2500,0,low,\n")
+    f.write("5,6,3000,1,high,\n")
+    f.write("6,7,3500,1,high,note\n")
+    f.write("7,8,4000,1,high,\n")
+    f.write("8,9,4500,1,high,\n")
+    f.write("9,10,5000,1,high,\n")
+    f.write("10,11,5500,1,high,\n")
 
 df_ml = read_data(spark, ml_csv)
 
@@ -33,7 +34,8 @@ lr_res = run_ml_job(df_ml, {
 })
 assert lr_res["algorithm"] == "linear_regression"
 assert lr_res["rows_used"] == 10
-assert lr_res["metrics"]["r2"] > 0.99
+assert lr_res["details"]["train_rows"] >= 1 and lr_res["details"]["test_rows"] >= 1
+assert lr_res["details"]["train_rows"] + lr_res["details"]["test_rows"] == lr_res["rows_used"]
 assert lr_res["metrics"]["rmse"] < 1.0
 assert lr_res["metrics"]["mse"] is not None
 assert lr_res["metrics"]["mae"] is not None
@@ -48,11 +50,146 @@ log_res = run_ml_job(df_ml, {
 })
 assert log_res["algorithm"] == "logistic_regression"
 assert log_res["rows_used"] == 10
+assert log_res["details"]["train_rows"] + log_res["details"]["test_rows"] == log_res["rows_used"]
+assert log_res["details"]["train_rows"] >= 2 and log_res["details"]["test_rows"] >= 1
 assert 0.0 <= log_res["metrics"]["accuracy"] <= 1.0
 assert 0.0 <= log_res["metrics"]["precision"] <= 1.0
 assert 0.0 <= log_res["metrics"]["recall"] <= 1.0
 assert 0.0 <= log_res["metrics"]["f1"] <= 1.0
 assert log_res["details"]["num_classes"] == 2
+
+str_log_res = run_ml_job(df_ml, {
+    "algorithm": "logistic_regression",
+    "target_col": "tier",
+    "feature_cols": ["experience", "hours"],
+    "test_size": 0.2,
+})
+assert str_log_res["details"]["train_rows"] + str_log_res["details"]["test_rows"] == 10
+assert str_log_res["details"]["num_classes"] == 2
+assert set(str_log_res["details"]["label_mapping"]) == {"low", "high"}
+
+id_df = spark.range(20).withColumn("label", (F.col("id") >= 16).cast("int"))
+tr_lr, te_lr, cached_lr, _ = _split_train_test(id_df, 0.2)
+try:
+    assert tr_lr.join(te_lr, on="id", how="inner").count() == 0
+    assert tr_lr.count() + te_lr.count() == 20
+finally:
+    cached_lr.unpersist()
+
+tr_st, te_st, cached_st, _ = _stratified_split_train_test(id_df, "label", 0.2)
+try:
+    assert tr_st.join(te_st, on="id", how="inner").count() == 0
+    assert tr_st.count() + te_st.count() == 20
+    assert tr_st.select("label").distinct().count() == 2
+finally:
+    cached_st.unpersist()
+
+small_lr_csv = "tests/small_lr_sample.csv"
+with open(small_lr_csv, "w", encoding="utf-8") as f:
+    f.write("x,y\n")
+    f.write("1,2\n")
+    f.write("2,4\n")
+    f.write("3,6\n")
+
+df_small_lr = read_data(spark, small_lr_csv)
+small_lr_res = run_ml_job(df_small_lr, {
+    "algorithm": "linear_regression",
+    "target_col": "y",
+    "feature_cols": ["x"],
+    "test_size": 0.2,
+})
+assert small_lr_res["details"]["train_rows"] >= 1
+assert small_lr_res["details"]["test_rows"] >= 1
+assert small_lr_res["details"]["train_rows"] + small_lr_res["details"]["test_rows"] == 3
+
+imbalanced_csv = "tests/imbalanced_cls_sample.csv"
+with open(imbalanced_csv, "w", encoding="utf-8") as f:
+    f.write("x1,x2,label\n")
+    f.write("1,1,0\n")
+    f.write("2,1,0\n")
+    f.write("3,2,0\n")
+    f.write("4,2,0\n")
+    f.write("5,3,0\n")
+    f.write("6,3,0\n")
+    f.write("7,4,0\n")
+    f.write("8,4,0\n")
+    f.write("20,25,1\n")
+    f.write("22,27,1\n")
+
+df_imbalanced = read_data(spark, imbalanced_csv)
+imb_res = run_ml_job(df_imbalanced, {
+    "algorithm": "logistic_regression",
+    "target_col": "label",
+    "feature_cols": ["x1", "x2"],
+    "test_size": 0.2,
+})
+assert imb_res["details"]["train_rows"] >= 2
+assert imb_res["details"]["test_rows"] >= 1
+assert imb_res["details"]["train_rows"] + imb_res["details"]["test_rows"] == 10
+assert imb_res["metrics"]["auc_roc"] is None or (0.0 <= imb_res["metrics"]["auc_roc"] <= 1.0)
+
+singleton_cls_csv = "tests/singleton_cls_sample.csv"
+with open(singleton_cls_csv, "w", encoding="utf-8") as f:
+    f.write("x,label\n")
+    f.write("1,0\n")
+    f.write("2,0\n")
+    f.write("3,0\n")
+    f.write("4,0\n")
+    f.write("50,1\n")
+
+df_singleton = read_data(spark, singleton_cls_csv)
+sing_res = run_ml_job(df_singleton, {
+    "algorithm": "logistic_regression",
+    "target_col": "label",
+    "feature_cols": ["x"],
+    "test_size": 0.2,
+})
+assert sing_res["details"]["train_rows"] >= 2
+assert sing_res["details"]["test_rows"] >= 1
+assert sing_res["details"]["train_rows"] + sing_res["details"]["test_rows"] == 5
+
+tiny_unsplit_csv = "tests/tiny_unsplit_sample.csv"
+with open(tiny_unsplit_csv, "w", encoding="utf-8") as f:
+    f.write("x,label\n")
+    f.write("1,0\n")
+    f.write("10,1\n")
+
+df_tiny_unsplit = read_data(spark, tiny_unsplit_csv)
+try:
+    run_ml_job(df_tiny_unsplit, {
+        "algorithm": "logistic_regression",
+        "target_col": "label",
+        "feature_cols": ["x"],
+        "test_size": 0.2,
+    })
+    assert False, "Expected ValueError when dataset cannot be split without data leakage"
+except ValueError:
+    pass
+
+large_df = (
+    spark.range(1200)
+    .withColumn("x", F.col("id").cast("double"))
+    .withColumn("y", (F.col("id") * 2.5 + 10.0).cast("double"))
+    .withColumn("label", (F.col("id") >= 600).cast("int"))
+)
+large_lr = run_ml_job(large_df, {
+    "algorithm": "linear_regression",
+    "target_col": "y",
+    "feature_cols": ["x"],
+    "test_size": 0.2,
+})
+assert large_lr["details"]["split_method"] == "distributed_random"
+assert large_lr["details"]["train_rows"] + large_lr["details"]["test_rows"] == 1200
+assert large_lr["metrics"]["r2"] > 0.999
+
+large_cls = run_ml_job(large_df, {
+    "algorithm": "logistic_regression",
+    "target_col": "label",
+    "feature_cols": ["x"],
+    "test_size": 0.2,
+})
+assert large_cls["details"]["split_method"] == "distributed_random"
+assert large_cls["details"]["train_rows"] + large_cls["details"]["test_rows"] == 1200
 
 km_res = run_ml_job(df_ml, {
     "algorithm": "kmeans",
@@ -132,7 +269,16 @@ for bad_params in [
 
 save_results(fp_grouped, "tests/ml_fpgrowth_summary.json")
 
-for tmp_file in [ml_csv, retail_csv, basket_csv, "tests/ml_fpgrowth_summary.json"]:
+for tmp_file in [
+    ml_csv,
+    small_lr_csv,
+    imbalanced_csv,
+    singleton_cls_csv,
+    tiny_unsplit_csv,
+    retail_csv,
+    basket_csv,
+    "tests/ml_fpgrowth_summary.json",
+]:
     if os.path.exists(tmp_file):
         os.remove(tmp_file)
 
