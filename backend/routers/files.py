@@ -1,15 +1,75 @@
 from fastapi import APIRouter, UploadFile, File, HTTPException
 import codecs
 import json
+import logging
 import os
 import shutil
+import time
 import uuid
 
 import pyarrow.parquet as pq
+from pydantic import BaseModel
 
 from services import storage
+from services.spark_manager import SparkManager
 
 router = APIRouter(prefix="/files", tags=["Files"])
+logger = logging.getLogger("files")
+
+MISSING_STRATEGIES = ("drop", "fill_mean", "fill_zero", "none")
+JOB_TIMEOUT = 300  # seconds
+
+
+class InspectRequest(BaseModel):
+    filename: str
+
+
+class CleanRequest(BaseModel):
+    filename: str
+    drop_duplicates: bool = True
+    missing_strategy: str = "drop"
+
+
+def job_error(job_id: str) -> str:
+    """The first line of the error the job wrote, if it wrote one."""
+    path = SparkManager.JOBS[job_id].get("output_path", "")
+    try:
+        with open(path, encoding="utf-8") as f:
+            error = str(json.load(f).get("error", ""))
+    except (OSError, ValueError, AttributeError):
+        return ""
+    return error.strip().split("\n")[0][:200]
+
+
+def wait_for_job(job_id: str):
+    """Waits for the status, not the process: the monitor saves it a bit later."""
+    deadline = time.monotonic() + JOB_TIMEOUT
+    while SparkManager.get_job_status(job_id) in ("SUBMITTED", "RUNNING"):
+        if time.monotonic() > deadline:
+            SparkManager.JOBS[job_id]["process"].kill()
+            raise HTTPException(status_code=500, detail="The job took too long")
+        time.sleep(0.5)
+
+
+def run_job(job_type: str, filename: str, params: dict = None) -> dict:
+    """Runs a spark job and waits for its result."""
+    if not storage.file_exists(filename):
+        raise HTTPException(status_code=404, detail="File not found")
+
+    try:
+        job_id = SparkManager.submit_job(job_type, filename, params)
+    except Exception:
+        logger.exception("could not start the %s job", job_type)
+        raise HTTPException(status_code=500, detail="Could not start the job")
+
+    wait_for_job(job_id)
+    result = SparkManager.get_job_result(job_id)
+    if result is None or "error" in result:
+        reason = job_error(job_id)
+        logger.error("%s job %s failed: %s", job_type, job_id, reason)
+        detail = f"The job failed: {reason}" if reason else "The job failed"
+        raise HTTPException(status_code=500, detail=detail)
+    return result
 
 
 def is_valid_json(path: str) -> bool:
@@ -113,3 +173,28 @@ def list_files():
         }
         for name in storage.list_files()
     ]
+
+
+@router.post("/inspect")
+def inspect_file(request: InspectRequest):
+    return run_job("stats", request.filename)
+
+
+@router.post("/clean")
+def clean_file(request: CleanRequest):
+    if request.missing_strategy not in MISSING_STRATEGIES:
+        raise HTTPException(status_code=400, detail="Unknown missing_strategy")
+
+    # a new name every time, the job refuses to overwrite an existing file
+    extension = os.path.splitext(request.filename)[1]
+    result = run_job("clean", request.filename, {
+        "output_filename": f"cleaned_{uuid.uuid4().hex}{extension}",
+        "drop_duplicates": request.drop_duplicates,
+        "missing_strategy": request.missing_strategy,
+    })
+
+    # show the cleaned file in the list with a readable name
+    output = result.get("output_file", "")
+    if storage.file_exists(output):
+        storage.save_original_name(output, "cleaned_" + storage.get_original_name(request.filename))
+    return result
