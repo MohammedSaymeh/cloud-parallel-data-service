@@ -37,7 +37,7 @@ def compute_dataset_stats(df):
     for idx, c in enumerate(cols):
         sc = _safe_col(c)
         t = dtype_map.get(c, "")
-        if t.startswith(numeric_prefixes):
+        if t.startswith(("double", "float")):
             null_cond = sc.isNull() | F.isnan(sc)
         else:
             null_cond = sc.isNull()
