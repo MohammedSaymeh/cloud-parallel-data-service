@@ -6,6 +6,8 @@ sys.path.append(os.path.join(os.getcwd(), "backend", "jobs"))
 
 from pyspark.sql import functions as F
 from backend.jobs.utils import get_spark_session, read_data, save_results
+from unittest.mock import patch
+import backend.jobs.ml_job as ml_job
 from backend.jobs.ml_job import run_ml_job, _split_train_test, _stratified_split_train_test
 
 spark = get_spark_session("TestMLAssertions")
@@ -267,6 +269,77 @@ for bad_params in [
     except ValueError:
         pass
 
+multiclass_csv = "tests/multiclass_cls_sample.csv"
+with open(multiclass_csv, "w", encoding="utf-8") as f:
+    f.write("x,label\n")
+    f.write("1,alpha\n")
+    f.write("2,alpha\n")
+    f.write("3,alpha\n")
+    f.write("4,alpha\n")
+    f.write("5,alpha\n")
+    f.write("10,beta\n")
+    f.write("11,beta\n")
+    f.write("12,beta\n")
+    f.write("13,beta\n")
+    f.write("14,beta\n")
+    f.write("25,rare\n")
+
+df_multiclass = read_data(spark, multiclass_csv)
+mc_res = run_ml_job(df_multiclass, {
+    "algorithm": "logistic_regression",
+    "target_col": "label",
+    "feature_cols": ["x"],
+    "test_size": 0.2,
+})
+assert mc_res["details"]["num_classes"] == 3
+assert set(mc_res["details"]["label_mapping"]) == {"alpha", "beta", "rare"}
+assert mc_res["details"]["train_rows"] + mc_res["details"]["test_rows"] == 11
+
+large_mc_df = (
+    spark.range(1020)
+    .withColumn("x", F.col("id").cast("double"))
+    .withColumn(
+        "label",
+        F.when(F.col("id") < 500, F.lit("class_a"))
+        .when(F.col("id") < 1000, F.lit("class_b"))
+        .otherwise(F.concat(F.lit("rare_"), (F.col("id") - F.lit(1000)).cast("string"))),
+    )
+)
+try:
+    run_ml_job(large_mc_df, {
+        "algorithm": "logistic_regression",
+        "target_col": "label",
+        "feature_cols": ["x"],
+        "test_size": 0.5,
+    })
+    assert False, "Expected ValueError when distributed split leaves unseen class(es) in test"
+except ValueError as exc:
+    assert "absent from training split" in str(exc), f"Unexpected error: {exc}"
+
+forced_base = df_multiclass.select(
+    F.col("x").cast("double").alias("x"),
+    F.col("label").alias("__raw_label__"),
+).cache()
+forced_base.count()
+forced_train = forced_base.filter(F.col("__raw_label__").isin("alpha", "beta"))
+forced_test = forced_base.filter(F.col("__raw_label__") == "rare")
+with patch.object(
+    ml_job,
+    "_stratified_split_train_test",
+    return_value=(forced_train, forced_test, forced_base, "forced_unseen_test"),
+):
+    try:
+        run_ml_job(df_multiclass, {
+            "algorithm": "logistic_regression",
+            "target_col": "label",
+            "feature_cols": ["x"],
+            "test_size": 0.2,
+        })
+        assert False, "Expected ValueError when test split contains unseen string class"
+    except ValueError as exc:
+        assert "absent from training split" in str(exc), f"Unexpected error: {exc}"
+        assert "rare" in str(exc), f"Expected unseen label 'rare' in error: {exc}"
+
 save_results(fp_grouped, "tests/ml_fpgrowth_summary.json")
 
 for tmp_file in [
@@ -275,6 +348,7 @@ for tmp_file in [
     imbalanced_csv,
     singleton_cls_csv,
     tiny_unsplit_csv,
+    multiclass_csv,
     retail_csv,
     basket_csv,
     "tests/ml_fpgrowth_summary.json",
