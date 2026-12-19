@@ -129,13 +129,19 @@ def _stratified_split_train_test(data, label_col, test_size):
             "Insufficient rows to create disjoint train and test splits with at least 2 classes without data leakage."
         )
 
+    total_classes = scored.select(label_col).distinct().count()
     train_df = scored.filter(F.col("__rand__") >= test_size).drop("__rand__")
     test_df = scored.filter(F.col("__rand__") < test_size).drop("__rand__")
     train_count = train_df.count()
     test_count = test_df.count()
     train_classes = train_df.select(label_col).distinct().count()
 
-    if train_count >= 2 and test_count >= 1 and train_classes >= 2:
+    if (
+        train_count >= 2
+        and test_count >= 1
+        and train_classes >= 2
+        and train_classes == total_classes
+    ):
         return train_df, test_df, scored, "distributed_random"
 
     if total_rows <= SMALL_DATASET_WINDOW_THRESHOLD:
@@ -170,17 +176,36 @@ def _stratified_split_train_test(data, label_col, test_size):
         train_count = train_df.count()
         test_count = test_df.count()
         train_classes = train_df.select(label_col).distinct().count()
-        if train_count >= 2 and test_count >= 1 and train_classes >= 2:
+        if (
+            train_count >= 2
+            and test_count >= 1
+            and train_classes >= 2
+            and train_classes == total_classes
+        ):
             return train_df, test_df, indexed, "disjoint_stratified_small_fallback"
 
         indexed.unpersist()
         raise ValueError(
-            "Dataset is too small or too imbalanced to split into disjoint train and test sets with at least 2 classes in training without data leakage."
+            "Dataset is too small or too imbalanced to split into disjoint train and test sets with all classes covered in training without data leakage."
         )
 
+    unseen_rows = (
+        test_df.select(label_col)
+        .distinct()
+        .subtract(train_df.select(label_col).distinct())
+        .limit(10)
+        .collect()
+    )
+    unseen_labels = [row[label_col] for row in unseen_rows]
     scored.unpersist()
+    if unseen_labels:
+        raise ValueError(
+            f"Test split contains class(es) absent from training split: {unseen_labels}. "
+            "All target classes must appear in training to avoid dropping test rows during evaluation; "
+            "adjust 'test_size' or provide more samples for rare classes."
+        )
     raise ValueError(
-        "Distributed split could not keep at least 2 classes in training and a non-empty test set; adjust 'test_size' or check class balance."
+        "Distributed split could not keep all classes in training and a non-empty test set; adjust 'test_size' or check class balance."
     )
 
 
@@ -324,10 +349,24 @@ def _run_logistic_regression(df, params):
         work_df.select(*(feature_cols + ["__raw_label__"])), "__raw_label__", test_size
     )
     try:
+        unseen_rows = (
+            test_raw.select("__raw_label__")
+            .distinct()
+            .subtract(train_raw.select("__raw_label__").distinct())
+            .limit(10)
+            .collect()
+        )
+        if unseen_rows:
+            unseen_labels = [row["__raw_label__"] for row in unseen_rows]
+            raise ValueError(
+                f"Test split contains class(es) absent from training split: {unseen_labels}. "
+                "Evaluation stopped instead of silently dropping test rows."
+            )
+
         label_mapping = None
         if is_string_target:
             indexer_model = StringIndexer(
-                inputCol="__raw_label__", outputCol="__label__", handleInvalid="skip"
+                inputCol="__raw_label__", outputCol="__label__", handleInvalid="error"
             ).fit(train_raw)
             train_indexed = indexer_model.transform(train_raw)
             test_indexed = indexer_model.transform(test_raw)
