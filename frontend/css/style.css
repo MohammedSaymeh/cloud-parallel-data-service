@@ -89,3 +89,11 @@ th {
 #uploadMsg.error {
     color: #c0392b;
 }
+
+.table-scroll {
+    overflow-x: auto;
+}
+
+#prepareMsg.error {
+    color: #c0392b;
+}
