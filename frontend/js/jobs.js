@@ -106,7 +106,7 @@ function readJobParams() {
         const target = fileColumns.find(c => c.name === params.target_col);
         // distinct counts the empty value as well
         const classes = target.distinct - (target.missing ? 1 : 0);
-        if (classes !== 2) return { error: `The target needs exactly 2 values, this column has ${classes}.` };
+        if (classes < 2) return { error: `The target needs at least 2 values, this column has ${classes}.` };
     }
     params.test_size = Number(el('testSize').value);
     if (!(params.test_size > 0 && params.test_size < 1)) return { error: 'Test size must be between 0 and 1.' };
@@ -228,6 +228,8 @@ function renderResults(area, result, jobId) {
         area.appendChild(info);
         addTable(area, 'Metrics', ['Metric', 'Value'], Object.entries(result.metrics));
         addTable(area, 'Coefficients', ['Column', 'Coefficient'], Object.entries(details.coefficients || {}));
+        // text targets are numbered by the job, show which number is which
+        addTable(area, 'Classes', ['Number', 'Class'], (details.label_mapping || []).map((name, i) => [i, name]));
         addObjects(area, 'Predictions sample', details.predictions_sample);
         addObjects(area, 'Clusters', (details.clusters || []).map(c => ({ cluster: c.cluster_id, count: c.count, ...c.center })));
         addObjects(area, 'Frequent itemsets', details.frequent_itemsets);
