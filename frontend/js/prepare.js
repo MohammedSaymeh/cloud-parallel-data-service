@@ -79,6 +79,7 @@ async function postPrepare(path, body, msgId) {
         return null;
     } finally {
         buttons.forEach(b => b.disabled = false);
+        loadHistory();
     }
 }
 

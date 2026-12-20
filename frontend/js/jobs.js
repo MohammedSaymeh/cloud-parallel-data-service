@@ -137,6 +137,7 @@ async function submitJob() {
             return showJobError(typeof detail === 'string' ? detail : detail?.error || 'Submission failed.');
         }
         monitorJob(result.job_id);
+        loadHistory();
     } catch (e) {
         console.error('Error submitting job:', e);
         showJobError('Could not reach the server.');
@@ -152,15 +153,16 @@ function monitorJob(jobId) {
     jobTimer = setInterval(async () => {
         try {
             const response = await fetch(`${API_URL}/jobs/${jobId}`);
-            const { status } = await response.json();
-            if (!status) return;
+            if (!response.ok) throw new Error('job not found');
+            const { status, error } = await response.json();
             log.textContent += `Status: ${status}\n`;
             if (status === 'COMPLETED') {
                 clearInterval(jobTimer);
                 showResults(jobId);
-            } else if (status === 'FAILED') {
+            } else if (!UNFINISHED.includes(status)) {
+                // FAILED, INTERRUPTED or CANCELLED, never shown as a result
                 clearInterval(jobTimer);
-                log.textContent += 'Job FAILED.';
+                log.textContent += error || `Job ${status}.`;
             }
         } catch (e) {
             clearInterval(jobTimer);
@@ -219,7 +221,10 @@ function renderResults(area, result, jobId) {
         return;
     }
 
-    if (result.column_details) {
+    if (result.rows_before !== undefined) {
+        addTable(area, 'Cleaning', ['Rows before', 'Rows after', 'Duplicates removed', 'Missing handled'],
+            [[result.rows_before, result.rows_after, result.duplicates_removed, result.missing_handled]]);
+    } else if (result.column_details) {
         showStats(area, result);
     } else if (result.metrics) {
         const details = result.details || {};
