@@ -94,6 +94,30 @@ th {
     overflow-x: auto;
 }
 
+.job-options {
+    margin-top: 10px;
+    border-left: 2px solid #3498db;
+    padding-left: 10px;
+}
+
+.feature-list label {
+    display: inline-block;
+    margin: 0 15px 8px 0;
+}
+
+input[type="number"] {
+    padding: 6px;
+    width: 90px;
+}
+
+#status-log {
+    white-space: pre-wrap;
+}
+
+.job-error {
+    color: #c0392b;
+}
+
 #prepareMsg.error {
     color: #c0392b;
 }

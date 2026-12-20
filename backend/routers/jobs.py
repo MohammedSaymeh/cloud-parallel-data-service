@@ -5,6 +5,7 @@ from typing import Any, Dict, Literal, Optional
 import json
 import logging
 
+from services.job_params import check_params
 from services.spark_manager import SparkManager
 from services.storage import file_exists
 from services import job_store
@@ -146,6 +147,10 @@ def submit_job(request: JobRequest):
                 for x in fc.split(",")
                 if x.strip()
             ]
+
+    error = check_params(request.job_type, request.params)
+    if error:
+        raise HTTPException(status_code=422, detail=error)
 
     try:
         job_id = SparkManager.submit_job(

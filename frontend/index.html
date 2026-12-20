@@ -47,25 +47,63 @@
         <div class="card">
             <h2>3. Configure Job</h2>
             <label>Job Type:</label>
-            <select id="jobType" onchange="document.getElementById('ml-options').style.display = this.value === 'ml' ? 'block' : 'none'">
+            <select id="jobType" onchange="updateJobForm()">
                 <option value="stats">Descriptive Statistics</option>
                 <option value="ml">Machine Learning</option>
             </select>
-            
-            <div id="ml-options" style="display:none; margin-top:10px; border-left: 2px solid #3498db; padding-left: 10px;">
+            <label>Workers:</label>
+            <select id="numWorkers">
+                <option value="1">1</option>
+                <option value="2">2</option>
+                <option value="4">4</option>
+                <option value="8">8</option>
+            </select>
+
+            <div id="ml-options" class="job-options" hidden>
+                <p id="columnsHint">The column lists come from the file.
+                    <button class="btn btn-secondary" onclick="inspectFile()">Load columns</button></p>
+
                 <label>Algorithm:</label>
-                <select id="mlAlgo">
+                <select id="mlAlgo" onchange="updateJobForm()">
                     <option value="linear_regression">Linear Regression</option>
                     <option value="logistic_regression">Logistic Regression</option>
                     <option value="kmeans">K-Means Clustering</option>
                     <option value="fpgrowth">FPGrowth (Association Rules)</option>
                 </select>
-                <br><br>
-                <label>Target Column (for Regression/Classification):</label>
-                <input type="text" id="targetCol" placeholder="e.g., price">
+
+                <div id="supervisedFields">
+                    <p><label>Target column:</label> <select id="targetCol" onchange="updateJobForm()"></select></p>
+                    <p><label>Test size:</label> <input type="number" id="testSize" value="0.2" min="0.05" max="0.95" step="0.05"></p>
+                </div>
+
+                <div id="featureFields">
+                    <p>Feature columns:</p>
+                    <div id="featureList" class="feature-list"></div>
+                </div>
+
+                <div id="kmeansFields">
+                    <p><label>Number of clusters (k):</label> <input type="number" id="kValue" value="3" min="2" step="1"></p>
+                </div>
+
+                <div id="fpgrowthFields">
+                    <p><label>Data shape:</label>
+                        <select id="itemsShape" onchange="updateJobForm()">
+                            <option value="pair">One item per row</option>
+                            <option value="list">A column with the list of items</option>
+                        </select></p>
+                    <div id="pairFields">
+                        <p><label>Transaction column:</label> <select id="transactionCol"></select></p>
+                        <p><label>Item column:</label> <select id="itemCol"></select></p>
+                    </div>
+                    <div id="listFields">
+                        <p><label>Items column:</label> <select id="itemsCol"></select></p>
+                    </div>
+                    <p><label>Min support:</label> <input type="number" id="minSupport" value="0.02" min="0.001" max="1" step="0.01"></p>
+                    <p><label>Min confidence:</label> <input type="number" id="minConfidence" value="0.3" min="0.001" max="1" step="0.05"></p>
+                </div>
             </div>
 
-            <br><br>
+            <p id="jobMsg" class="job-error"></p>
             <button class="btn" onclick="submitJob()">Run Job 🚀</button>
         </div>
 
@@ -80,5 +118,6 @@
 
     <script src="js/app.js"></script>
     <script src="js/prepare.js"></script>
+    <script src="js/jobs.js"></script>
 </body>
 </html>
