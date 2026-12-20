@@ -1,6 +1,8 @@
 # checks the job settings before we start spark
 # the names follow the ml_job contract agreed with B
 
+import math
+
 WORKERS = (1, 2, 4, 8)
 
 
@@ -8,11 +10,14 @@ def _number(params, key, check, message):
     """Converts params[key] to float if it was sent, returns an error or None."""
     if params.get(key) in (None, ""):
         return None
+    # float(True) is 1.0, so booleans have to be refused first
+    if isinstance(params[key], bool):
+        return message
     try:
         value = float(params[key])
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return message
-    if not check(value):
+    if not math.isfinite(value) or not check(value):
         return message
     params[key] = value
     return None
@@ -27,6 +32,11 @@ def _whole(params, key, check, message):
 
 def check_params(job_type: str, params: dict):
     """Returns an error message, or None when the settings are fine."""
+    for key, value in params.items():
+        # NaN and Infinity can't be sent back in the response
+        if isinstance(value, float) and not math.isfinite(value):
+            return f"{key} must be a finite number"
+
     error = _whole(params, "num_workers", lambda v: v in WORKERS, "num_workers must be 1, 2, 4 or 8")
     if error or job_type != "ml":
         return error

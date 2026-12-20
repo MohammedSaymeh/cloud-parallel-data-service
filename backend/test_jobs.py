@@ -44,6 +44,35 @@ class JobParamsTests(unittest.TestCase):
         self.assertEqual(self.submit({"num_workers": "8"}, "stats").status_code, 200)
         self.assertEqual(self.sent["num_workers"], 8)
 
+    def test_booleans_are_not_numbers(self):
+        for params in (
+            {"algorithm": "kmeans", "num_workers": True},
+            {"algorithm": "kmeans", "num_workers": False},
+            {"algorithm": "kmeans", "k": True},
+        ):
+            self.assertEqual(self.submit(params).status_code, 422, params)
+            self.assertIsNone(self.sent)
+
+    def test_nan_and_infinity(self):
+        # raw body, the client refuses to encode these itself
+        cases = [
+            '"algorithm": "kmeans", "k": NaN',
+            '"algorithm": "kmeans", "k": Infinity',
+            '"algorithm": "kmeans", "k": "inf"',
+            '"algorithm": "kmeans", "num_workers": "nan"',
+            '"algorithm": "kmeans", "num_workers": -Infinity',
+            '"algorithm": "linear_regression", "target_col": "y", "test_size": NaN',
+            '"algorithm": "kmeans", "other": Infinity',
+        ]
+        for params in cases:
+            body = '{"filename": "%s", "job_type": "ml", "params": {%s}}' % (self.name, params)
+            with mock.patch.object(jobs.SparkManager, "submit_job") as fake:
+                response = self.client.post(
+                    "/jobs/submit", content=body, headers={"Content-Type": "application/json"}
+                )
+            self.assertEqual(response.status_code, 422, params)
+            fake.assert_not_called()
+
     def test_bad_params(self):
         bad = [
             {"algorithm": "svm"},

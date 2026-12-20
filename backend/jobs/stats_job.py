@@ -19,28 +19,46 @@ def _clean_value(val):
     return val
 
 
+def _safe_col(col_name):
+    escaped = col_name.replace("`", "``")
+    return F.col(f"`{escaped}`")
+
+
 def compute_dataset_stats(df):
-    row_count = df.count()
-    col_count = len(df.columns)
+    cols = list(df.columns)
+    col_count = len(cols)
     col_types = {name: str(dtype) for name, dtype in df.dtypes}
     dtype_map = {name: str(dtype).lower() for name, dtype in df.dtypes}
 
     numeric_prefixes = ("int", "bigint", "double", "float", "decimal", "long", "smallint", "tinyint", "byte")
     numeric_cols = [c for c, t in df.dtypes if t.lower().startswith(numeric_prefixes)]
 
+    agg_exprs = [F.count(F.lit(1)).alias("__total_rows__")]
+    for idx, c in enumerate(cols):
+        sc = _safe_col(c)
+        t = dtype_map.get(c, "")
+        if t.startswith(("double", "float")):
+            null_cond = sc.isNull() | F.isnan(sc)
+        else:
+            null_cond = sc.isNull()
+        agg_exprs.append(F.sum(F.when(null_cond, 1).otherwise(0)).alias(f"__null_{idx}__"))
+        agg_exprs.append(F.sum(F.when(sc.isNull(), 1).otherwise(0)).alias(f"__raw_null_{idx}__"))
+        agg_exprs.append(F.count_distinct(sc).alias(f"__dist_{idx}__"))
+
+    agg_row = df.agg(*agg_exprs).collect()[0]
+    row_count = int(agg_row["__total_rows__"] or 0)
+
     null_counts = {}
     distinct_counts = {}
-    for c in df.columns:
-        t = dtype_map.get(c, "")
-        if t.startswith(numeric_prefixes):
-            null_counts[c] = df.filter(F.col(c).isNull() | F.isnan(c)).count()
-        else:
-            null_counts[c] = df.filter(F.col(c).isNull()).count()
-        distinct_counts[c] = df.select(c).distinct().count()
+    for idx, c in enumerate(cols):
+        null_counts[c] = int(agg_row[f"__null_{idx}__"] or 0)
+        raw_nulls = int(agg_row[f"__raw_null_{idx}__"] or 0)
+        non_null_distinct = int(agg_row[f"__dist_{idx}__"] or 0)
+        distinct_counts[c] = non_null_distinct + (1 if raw_nulls > 0 else 0)
 
     stats = {}
     if numeric_cols and row_count > 0:
-        desc = df.select(numeric_cols).summary("min", "max", "mean", "stddev")
+        desc = df.select([_safe_col(c) for c in numeric_cols]).summary("min", "max", "mean", "stddev")
         rows = desc.collect()
         for row in rows:
             summary_type = row['summary']
@@ -55,7 +73,7 @@ def compute_dataset_stats(df):
                     stats[col][summary_type] = raw_val
 
     columns_detail = []
-    for c in df.columns:
+    for c in cols:
         col_info = {
             "name": c,
             "type": col_types[c],

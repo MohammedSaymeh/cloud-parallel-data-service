@@ -37,18 +37,21 @@
 
 ## 3. Runtime Requirements
 
-To run the Spark data processing jobs and format tests locally:
+To run the Spark data processing jobs and verification tests locally:
 
 - **Python:** Python 3.10 or higher with an active virtual environment (`venv`).
 - **Java (JDK):** JDK 17 installed with `JAVA_HOME` set and `%JAVA_HOME%\bin` added to `PATH`.
-- **Dependencies:** Install project requirements (`pyspark`, `fastapi`, etc.) via `pip install -r requirements.txt`.
+- **Dependencies:** Install project requirements (`pyspark`, `numpy`, `fastapi`, etc.) via `pip install -r requirements.txt` (note: `pyspark.ml` requires `numpy`).
 - **Windows Hadoop Setup (`HADOOP_HOME`):**
   - Place `winutils.exe` and `hadoop.dll` inside a `bin` subdirectory of your Hadoop folder (e.g., `C:\hadoop\bin` or any custom directory).
   - Set the `HADOOP_HOME` environment variable to your Hadoop root directory and add `%HADOOP_HOME%\bin` to `PATH`.
   - `backend/jobs/utils.py` dynamically reads `HADOOP_HOME` from the system environment without requiring hardcoded paths.
-  - **Local Windows Fallback (`HADOOP_HOME` unset):** Reading datasets (`stats_job.py`) works on Windows without `winutils.exe`, while native Spark file writes (`clean_job.py`) rely on Hadoop binaries. If `HADOOP_HOME` is unset on Windows, `write_data` in `backend/jobs/utils.py` automatically falls back to direct local CSV/JSON file output for single-file results, whereas Parquet writes still require `HADOOP_HOME` with `winutils.exe` and `hadoop.dll`.
+  - **Local Windows Fallback (`HADOOP_HOME` unset):** Reading datasets (`stats_job.py`, `ml_job.py`) works on Windows without `winutils.exe`, while native Spark file writes (`clean_job.py`) rely on Hadoop binaries. If `HADOOP_HOME` is unset on Windows, `write_data` in `backend/jobs/utils.py` automatically falls back to direct local CSV/JSON file output for single-file results, whereas Parquet writes still require `HADOOP_HOME` with `winutils.exe` and `hadoop.dll`.
+- **Machine Learning Jobs (`backend/jobs/ml_job.py`):**
+  - Supports `linear_regression` (`rmse`, `mse`, `mae`, `r2`), `logistic_regression` (`accuracy`, `precision`, `recall`, `f1`, `auc_roc`), `kmeans` (`silhouette`, `wssse`), and `fpgrowth` (supports both grouped `transaction_col` + `item_col` and pre-aggregated `items_col`).
 - **Verification Tests:**
   ```bash
   python tests/test_formats.py
   python tests/test_cleaning.py
+  python tests/test_ml.py
   ```
