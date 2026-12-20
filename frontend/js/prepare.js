@@ -1,13 +1,15 @@
 // inspect and cleaning section
 
-function showPrepareMsg(text, isError) {
-    const msg = document.getElementById('prepareMsg');
+// each button has its own message line, so it shows up next to it
+function showPrepareMsg(text, isError, id = 'prepareMsg') {
+    const msg = document.getElementById(id);
     msg.textContent = text;
     msg.className = isError ? 'error' : '';
 }
 
 function clearInspect() {
     showPrepareMsg('', false);
+    showPrepareMsg('', false, 'cleanMsg');
     document.getElementById('inspectArea').innerHTML = '';
     document.getElementById('cleanArea').innerHTML = '';
     setColumns([]);
@@ -54,10 +56,10 @@ function showStats(area, stats) {
 }
 
 // returns the result, or null after showing the error
-async function postPrepare(path, body) {
+async function postPrepare(path, body, msgId) {
     const buttons = [document.getElementById('inspectBtn'), document.getElementById('cleanBtn')];
     buttons.forEach(b => b.disabled = true);
-    showPrepareMsg('Running, this can take a minute...', false);
+    showPrepareMsg('Running, this can take a minute...', false, msgId);
     try {
         const response = await fetch(`${API_URL}${path}`, {
             method: 'POST',
@@ -66,14 +68,14 @@ async function postPrepare(path, body) {
         });
         const result = await response.json();
         if (!response.ok) {
-            showPrepareMsg(result.detail || 'Request failed.', true);
+            showPrepareMsg(result.detail || 'Request failed.', true, msgId);
             return null;
         }
-        showPrepareMsg('', false);
+        showPrepareMsg('', false, msgId);
         return result;
     } catch (error) {
         console.error(error);
-        showPrepareMsg('Could not reach the server.', true);
+        showPrepareMsg('Could not reach the server.', true, msgId);
         return null;
     } finally {
         buttons.forEach(b => b.disabled = false);
@@ -85,7 +87,7 @@ async function inspectFile() {
     if (!filename) return showPrepareMsg('Please select a file first.', true);
 
     clearInspect();
-    const stats = await postPrepare('/files/inspect', { filename });
+    const stats = await postPrepare('/files/inspect', { filename }, 'prepareMsg');
     if (!stats) return;
     showStats(document.getElementById('inspectArea'), stats);
     setColumns(stats.column_details);
@@ -93,15 +95,16 @@ async function inspectFile() {
 
 async function cleanFile() {
     const filename = document.getElementById('fileSelect').value;
-    if (!filename) return showPrepareMsg('Please select a file first.', true);
+    if (!filename) return showPrepareMsg('Please select a file first.', true, 'cleanMsg');
 
     const area = document.getElementById('cleanArea');
     area.innerHTML = '';
+    showPrepareMsg('', false);
     const result = await postPrepare('/files/clean', {
         filename,
         drop_duplicates: document.getElementById('dropDuplicates').checked,
         missing_strategy: document.getElementById('missingStrategy').value
-    });
+    }, 'cleanMsg');
     if (!result) return;
 
     area.appendChild(buildTable(
