@@ -46,6 +46,7 @@ Inspect and clean wait for the job to finish. `400` unknown strategy, `404` file
  "params": {"algorithm": "kmeans", "feature_cols": ["x", "y"], "k": 2, "num_workers": 2}}
 ```
 `job_type`: `stats` or `ml`. `num_workers`: 1, 2, 4 or 8.
+Booleans, `NaN` and `Infinity` are refused with `422`.
 
 | algorithm | params |
 |---|---|
@@ -54,7 +55,7 @@ Inspect and clean wait for the job to finish. `400` unknown strategy, `404` file
 | `fpgrowth` | `transaction_col` and `item_col`, or `items_col`; `min_support`, `min_confidence` |
 
 Returns `job_id`, `status` (`SUBMITTED`), `received_params`.
-`404` file not found, `422` wrong settings.
+`404` file not found, `422` wrong settings or more workers than are available.
 
 ### GET /jobs/{job_id}
 `job_id`, `job_type`, `filename`, `status`, `params`, `created_at`, `started_at`,
@@ -66,7 +67,7 @@ Status: `SUBMITTED`, `RUNNING`, `COMPLETED`, `FAILED`, `INTERRUPTED`, `CANCELLED
 The result of a completed job. `202` still running, `404` unknown job,
 `409` interrupted or cancelled, `500` failed.
 
-ML results have the form `{"algorithm", "rows_used", "metrics", "details"}` (needs B-03).
+ML results have the form `{"algorithm", "rows_used", "metrics", "details"}`.
 
 ### GET /jobs/history?limit=100&offset=0
 `{"jobs": [...], "count", "limit", "offset"}`, newest first.
@@ -81,4 +82,3 @@ cd ..
 .\.venv\Scripts\python.exe tests/e2e_check.py
 ```
 The last one needs the backend running and takes several minutes.
-FP-Growth passes only with the `ml_job.py` from B-03.
