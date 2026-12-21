@@ -15,6 +15,9 @@ every column its type, missing values, distinct values, min, max and mean, and a
 
 ![Inspect](images/inspect.jpg)
 
+While inspect or clean is running, a waiting message is shown next to the button and both
+buttons are disabled.
+
 To clean the data, choose whether to remove duplicate rows and what to do with missing values:
 
 | Option | Meaning |
@@ -38,7 +41,7 @@ For machine learning the column lists come from the file, so inspect it first
 | Algorithm | Settings |
 |---|---|
 | Linear Regression | numeric target, feature columns, test size |
-| Logistic Regression | target with exactly 2 values, feature columns, test size |
+| Logistic Regression | target with 2 or more values, feature columns, test size |
 | K-Means | feature columns, number of clusters (2 or more) |
 | FP-Growth | transaction and item columns, or one column of item lists; min support, min confidence |
 
@@ -48,6 +51,8 @@ For machine learning the column lists come from the file, so inspect it first
 
 The status is updated every 2 seconds until the job ends. The results are shown as tables
 and can be downloaded as JSON.
+For logistic regression with a text target, the **Classes** table shows the number given to each class.
+Every class needs enough rows to appear in the training part, otherwise the job fails.
 
 ![Results](images/results.jpg)
 

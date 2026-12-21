@@ -79,8 +79,8 @@ def main():
             job = wait_for(client, submit(client, cleaned, algorithm, settings))
             check(algorithm, job["status"] == "COMPLETED", f"{job['status']} {job['duration_seconds']}s")
 
-        # y has many values, logistic regression must fail and not look like a success
-        job_id = submit(client, cleaned, "logistic_regression", {"target_col": "y", "feature_cols": ["x"]})
+        # a column that is not in the file, the job must fail and not look like a success
+        job_id = submit(client, cleaned, "logistic_regression", {"target_col": "missing", "feature_cols": ["x"]})
         job = wait_for(client, job_id)
         check("bad job is FAILED", job["status"] == "FAILED" and job["error"])
         check("failed job has no results", client.get(f"/jobs/{job_id}/results").status_code == 500)
