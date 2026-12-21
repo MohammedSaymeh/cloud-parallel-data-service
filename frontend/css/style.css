@@ -41,6 +41,11 @@ h1, h2, h3 {
     background-color: #2980b9;
 }
 
+.btn:disabled {
+    opacity: 0.5;
+    cursor: wait;
+}
+
 .btn-secondary {
     background-color: #95a5a6;
 }
