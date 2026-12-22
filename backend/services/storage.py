@@ -1,7 +1,10 @@
 import os
 
 STORAGE_PATH = os.path.abspath(
-    os.path.join(os.path.dirname(__file__), "..", "..", "storage")
+    os.environ.get(
+        "CLOUD_STORAGE_PATH",
+        os.path.join(os.path.dirname(__file__), "..", "..", "storage")
+    )
 )
 
 DATA_TYPES = (".csv", ".json", ".parquet")

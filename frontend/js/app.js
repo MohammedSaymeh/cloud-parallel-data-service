@@ -1,4 +1,4 @@
-const API_URL = "http://localhost:8000";
+const API_URL = window.location.pathname.startsWith("/ui/") ? window.location.origin : "http://localhost:8000";
 
 function showUploadMsg(text, isError) {
     const msg = document.getElementById('uploadMsg');
