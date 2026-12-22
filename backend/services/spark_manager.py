@@ -78,7 +78,7 @@ class SparkManager:
         env = os.environ.copy()
 
         env["SPARK_HOME"] = pyspark_root
-        env["PYSPARK_PYTHON"] = sys.executable
+        env["PYSPARK_PYTHON"] = env.get("PYSPARK_PYTHON") or sys.executable
         env["PYSPARK_DRIVER_PYTHON"] = sys.executable
 
         java_home = env.get("JAVA_HOME")
@@ -117,7 +117,10 @@ class SparkManager:
         )
 
         storage_dir = os.path.abspath(
-            os.path.join(backend_dir, "..", "storage")
+            os.environ.get(
+                "CLOUD_STORAGE_PATH",
+                os.path.join(backend_dir, "..", "storage")
+            )
         )
 
         os.makedirs(storage_dir, exist_ok=True)
