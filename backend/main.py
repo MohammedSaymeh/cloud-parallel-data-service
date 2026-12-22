@@ -88,3 +88,11 @@ def startup_event():
             logger.info(
                 f"  {', '.join(route.methods)} {route.path}"
             )
+
+
+# Serve the frontend in the deployed environment.
+from pathlib import Path
+from fastapi.staticfiles import StaticFiles
+
+frontend_dir = Path(__file__).resolve().parents[1] / "frontend"
+app.mount("/ui", StaticFiles(directory=frontend_dir, html=True), name="frontend")
