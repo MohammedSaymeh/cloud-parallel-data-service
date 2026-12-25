@@ -26,6 +26,11 @@ async function loadHistory() {
     }
 }
 
+// a job that has not started or finished yet has no time
+function formatTime(value) {
+    return value ? new Date(value).toLocaleString() : '-';
+}
+
 function showHistory(jobs, names) {
     const area = el('historyArea');
     area.innerHTML = '';
@@ -36,7 +41,7 @@ function showHistory(jobs, names) {
 
     const table = document.createElement('table');
     const header = table.insertRow();
-    ['Submitted', 'Job', 'File', 'Workers', 'Status', 'Seconds', 'Details'].forEach(text => {
+    ['Submitted', 'Started', 'Finished', 'Job', 'File', 'Workers', 'Status', 'Seconds', 'Details'].forEach(text => {
         const th = document.createElement('th');
         th.textContent = text;
         header.appendChild(th);
@@ -45,7 +50,9 @@ function showHistory(jobs, names) {
     jobs.forEach(job => {
         const row = table.insertRow();
         const values = [
-            new Date(job.created_at).toLocaleString(),
+            formatTime(job.created_at),
+            formatTime(job.started_at),
+            formatTime(job.finished_at),
             job.job_type === 'ml' ? job.params.algorithm : job.job_type,
             names[job.filename] || job.filename,
             job.params.num_workers ?? '-'
